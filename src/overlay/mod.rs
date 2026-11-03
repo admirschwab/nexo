@@ -1,7 +1,8 @@
 mod app;
 mod render;
 
-use crate::functions::connect::Connection;
+use crate::config::Config;
+use crate::functions::connect::{connect, Connection};
 use crate::models::protocol::ServerMessage;
 use app::App;
 use ed25519_dalek::SigningKey;
@@ -9,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use ratatui::crossterm::event::{Event, EventStream, KeyEventKind};
 use render::render;
 use std::{error::Error, mem, time::Duration};
-use tokio::time::{interval, sleep_until, Instant, MissedTickBehavior};
+use tokio::time::{interval, sleep_until, timeout, Instant, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::Message;
 
 // Der Server schickt alle 20 Sekunden ein Ping. Kommt so lange gar nichts,
@@ -19,9 +20,13 @@ const SERVER_TIMEOUT: Duration = Duration::from_secs(60);
 // So oft wird geprüft, ob ein Handshake unbeantwortet geblieben ist
 const TICK_INTERVAL: Duration = Duration::from_secs(1);
 
+// Solange wartet der Reconnect höchstens. Die Oberfläche steht in der Zeit still.
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
 // Startet das Vollbild-Overlay nach dem Login.
 // Läuft, bis der Nutzer es beendet; danach wird die Verbindung geschlossen
-// und alle Chats sind weg.
+// und alle Chats sind weg. Reißt die Verbindung ab, kann sie mit r neu
+// aufgebaut werden (mit demselben Schlüssel, ohne erneute Passworteingabe).
 pub async fn run_overlay(
     connection: Connection,
     nickname: String,
@@ -82,6 +87,31 @@ pub async fn run_overlay(
             },
 
             _ = ticker.tick() => app.tick(),
+        }
+
+        if app.reconnect_requested {
+            app.reconnecting();
+
+            // "Reconnecting ..." anzeigen, bevor die Schleife auf den Server wartet
+            if let Err(error) = terminal.draw(|frame| render(frame, &mut app)) {
+                break Err(error.into());
+            }
+
+            let config = Config {
+                server: app.server.clone(),
+            };
+
+            // Derselbe Login wie bei `nexo login`: TLS-Prüfung und Challenge-Response
+            match timeout(RECONNECT_TIMEOUT, connect(&config, app.signing_key())).await {
+                Ok(Ok((connection, _))) => {
+                    // Die alte Verbindung wird damit geschlossen
+                    (ws_sender, ws_receiver) = connection.split();
+                    last_seen = Instant::now();
+                    app.reconnected();
+                }
+                Ok(Err(error)) => app.reconnect_failed(&error.to_string()),
+                Err(_) => app.reconnect_failed("no answer from the server"),
+            }
         }
 
         // Alles verschicken, was beim Verarbeiten angefallen ist

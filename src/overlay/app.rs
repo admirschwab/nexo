@@ -13,10 +13,15 @@ use ratatui::{
 };
 use std::cell::Cell;
 use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 use zeroize::{Zeroize, Zeroizing};
 
 // Weitere Zeichen werden bei der Eingabe ignoriert
 pub const MAX_INPUT_LENGTH: usize = 1000;
+
+// Zeilen pro Nachricht (Alt+Enter). Gilt auch für empfangene Nachrichten,
+// damit niemand den Verlauf mit Leerzeilen fluten kann.
+pub const MAX_INPUT_LINES: usize = 5;
 
 pub enum LineKind {
     Own,
@@ -88,8 +93,9 @@ pub struct App {
     pub input: String,
     // Position des Cursors in `input` (Byte-Index, immer an einer Zeichengrenze)
     pub cursor: usize,
-    // Erstes sichtbares Byte der Eingabe, wenn sie länger als das Feld ist.
-    // Wird beim Zeichnen angepasst, damit der Cursor sichtbar bleibt.
+    // Erste sichtbare Spalte der Eingabe, wenn eine Zeile länger als das Feld ist
+    // (gilt für alle Zeilen gleich). Wird beim Zeichnen angepasst, damit der
+    // Cursor sichtbar bleibt.
     pub input_scroll: Cell<usize>,
     // Oberste sichtbare Zeile des Verlaufs im offenen Chat.
     // None: ganz unten, neue Nachrichten rutschen automatisch nach.
@@ -105,6 +111,8 @@ pub struct App {
     // `status` beim Wechseln der Ansicht geleert wird.
     pub disconnect_reason: String,
     pub should_quit: bool,
+    // Nach einem Abriss mit r angefordert (die Ereignisschleife baut die Verbindung neu auf)
+    pub reconnect_requested: bool,
     // Nachrichten, die an den Server gehen sollen (die Ereignisschleife verschickt sie)
     pub outgoing: Vec<ClientMessage>,
 }
@@ -133,8 +141,13 @@ impl App {
             status: String::new(),
             disconnect_reason: String::new(),
             should_quit: false,
+            reconnect_requested: false,
             outgoing: Vec::new(),
         }
+    }
+
+    pub fn signing_key(&self) -> &SigningKey {
+        &self.signing_key
     }
 
     pub fn online_count(&self) -> usize {
@@ -166,6 +179,7 @@ impl App {
     fn handle_list_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
+            KeyCode::Char('r') if !self.connected => self.reconnect_requested = true,
             KeyCode::Up | KeyCode::Char('k') => self.list_state.select_previous(),
             KeyCode::Down | KeyCode::Char('j') => self.list_state.select_next(),
             KeyCode::Enter => {
@@ -189,6 +203,7 @@ impl App {
 
     fn handle_chat_key(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
 
         // Der Puffer hat Platz für die längste Eingabe: Einfügen und Löschen
         // verschieben nur innerhalb des Puffers, es entstehen keine Kopien
@@ -197,18 +212,28 @@ impl App {
                 self.view = View::List;
                 self.status.clear();
             }
+            KeyCode::Enter if alt => {
+                if self.input_lines() < MAX_INPUT_LINES {
+                    self.insert('\n');
+                }
+            }
             KeyCode::Enter => self.send_input(),
-            KeyCode::Up => self.scroll_up(1),
-            KeyCode::Down => self.scroll_down(1),
-            KeyCode::PageUp => self.scroll_up(self.page()),
-            KeyCode::PageDown => self.scroll_down(self.page()),
-            KeyCode::End if control => self.scroll_to_bottom(),
+            // Pfeiltasten bewegen nur den Cursor, gescrollt wird mit PgUp/PgDn, Pos1 und Ende
+            KeyCode::PageUp => self.scroll_up(1),
+            KeyCode::PageDown => self.scroll_down(1),
+            KeyCode::Home => self.scroll_to_top(),
+            KeyCode::End => self.scroll_to_bottom(),
+            KeyCode::Up => self.cursor = self.line_above(),
+            KeyCode::Down => self.cursor = self.line_below(),
             KeyCode::Left if control => self.cursor = self.previous_word(),
             KeyCode::Right if control => self.cursor = self.next_word(),
             KeyCode::Left => self.cursor = self.previous_boundary(),
             KeyCode::Right => self.cursor = self.next_boundary(),
-            KeyCode::Home => self.cursor = 0,
-            KeyCode::End => self.cursor = self.input.len(),
+            KeyCode::Backspace if alt => {
+                let start = self.previous_word();
+                self.input.replace_range(start..self.cursor, "");
+                self.cursor = start;
+            }
             // Löscht ein ganzes sichtbares Zeichen. Viele Emojis bestehen aus mehreren
             // Teilen (z. B. 👍🏽 oder 👨‍👩‍👧), die sonst einzeln gelöscht würden.
             KeyCode::Backspace => {
@@ -216,24 +241,58 @@ impl App {
                 self.input.replace_range(start..self.cursor, "");
                 self.cursor = start;
             }
+            KeyCode::Delete if control => {
+                let end = self.next_word();
+                self.input.replace_range(self.cursor..end, "");
+            }
             KeyCode::Delete => {
                 let end = self.next_boundary();
                 self.input.replace_range(self.cursor..end, "");
             }
             // AltGr-Zeichen (z. B. @ auf deutscher Tastatur) kommen als Strg+Alt an
-            KeyCode::Char(c) if key.modifiers != KeyModifiers::CONTROL => {
-                if self.input.chars().count() < MAX_INPUT_LENGTH {
-                    self.input.insert(self.cursor, c);
-                    self.cursor += c.len_utf8();
-                }
-            }
+            KeyCode::Char(c) if key.modifiers != KeyModifiers::CONTROL => self.insert(c),
             _ => {}
         }
     }
 
-    // Eine Seite weit scrollen, eine Zeile bleibt zur Orientierung stehen
-    fn page(&self) -> usize {
-        self.chat_height.get().saturating_sub(1).max(1)
+    fn insert(&mut self, c: char) {
+        if self.input.chars().count() < MAX_INPUT_LENGTH {
+            self.input.insert(self.cursor, c);
+            self.cursor += c.len_utf8();
+        }
+    }
+
+    pub fn input_lines(&self) -> usize {
+        self.input.matches('\n').count() + 1
+    }
+
+    // ↑: in die Zeile darüber, möglichst in dieselbe Spalte
+    fn line_above(&self) -> usize {
+        let start = line_start(&self.input, self.cursor);
+
+        if start == 0 {
+            return self.cursor;
+        }
+
+        let column = columns(&self.input[start..self.cursor]);
+        let above = line_start(&self.input, start - 1);
+
+        position_at_column(&self.input, above, start - 1, column)
+    }
+
+    // ↓: in die Zeile darunter, möglichst in dieselbe Spalte
+    fn line_below(&self) -> usize {
+        let Some(end) = self.input[self.cursor..].find('\n').map(|index| self.cursor + index) else {
+            return self.cursor;
+        };
+
+        let column = columns(&self.input[line_start(&self.input, self.cursor)..self.cursor]);
+        let below = end + 1;
+        let below_end = self.input[below..]
+            .find('\n')
+            .map_or(self.input.len(), |index| below + index);
+
+        position_at_column(&self.input, below, below_end, column)
     }
 
     // Weiteste Position: die letzte Zeile steht ganz unten
@@ -262,6 +321,12 @@ impl App {
             self.scroll_to_bottom();
         } else {
             self.chat_scroll = Some(top + lines);
+        }
+    }
+
+    fn scroll_to_top(&mut self) {
+        if self.max_scroll() > 0 {
+            self.chat_scroll = Some(0);
         }
     }
 
@@ -447,7 +512,9 @@ impl App {
                 &nonce,
                 &ciphertext,
             ) {
-                ReceivedText::Text { text, lost } => {
+                ReceivedText::Text { mut text, lost } => {
+                    sanitize(&mut text);
+
                     // Der Server hat Nachrichten verworfen oder nicht zugestellt
                     if lost > 0 {
                         conversation.system(format!(
@@ -527,13 +594,36 @@ impl App {
 
     // `reason` erklärt, wie die Verbindung geendet hat. Mit der Uhrzeit lässt sich
     // ein Abriss z. B. einem Neustart des Servers oder der eigenen Leitung zuordnen.
+    // Alle Sitzungsschlüssel werden dabei verworfen (die Partner gelten als offline).
     pub fn disconnected(&mut self, reason: &str) {
         self.connected = false;
         self.set_online_users(Vec::new());
+        // In der Liste ist r frei für den Reconnect, im Chat würde es getippt
+        self.view = View::List;
         self.disconnect_reason = format!(
-            "Connection to server lost at {}: {reason}. Press q to quit.",
+            "Connection to server lost at {}: {reason}. Press r to reconnect, q to quit.",
             chrono::Local::now().format("%H:%M:%S")
         );
+    }
+
+    pub fn reconnecting(&mut self) {
+        self.reconnect_requested = false;
+        self.disconnect_reason = "Reconnecting ...".to_string();
+    }
+
+    pub fn reconnect_failed(&mut self, error: &str) {
+        self.disconnect_reason = format!(
+            "Reconnect failed at {}: {error}. Press r to try again, q to quit.",
+            chrono::Local::now().format("%H:%M:%S")
+        );
+    }
+
+    // Neue Verbindung, der Server schickt gleich die Online-Liste. Die Sitzungen
+    // wurden beim Abriss verworfen, mit jedem Partner wird neu ausgehandelt.
+    pub fn reconnected(&mut self) {
+        self.connected = true;
+        self.disconnect_reason.clear();
+        self.status = "Reconnected".to_string();
     }
 
     fn find(&self, public_key: &str) -> Option<usize> {
@@ -653,6 +743,50 @@ impl Drop for App {
 
 fn is_space(grapheme: &str) -> bool {
     grapheme.chars().all(char::is_whitespace)
+}
+
+// Breite auf dem Bildschirm, Zeichen für Zeichen gezählt (wie beim Anzeigen)
+pub fn columns(text: &str) -> usize {
+    text.graphemes(true).map(|grapheme| grapheme.width()).sum()
+}
+
+// Anfang der Zeile, in der `position` liegt
+pub fn line_start(text: &str, position: usize) -> usize {
+    text[..position].rfind('\n').map_or(0, |index| index + 1)
+}
+
+// Position in der Zeile `start..end`, die der Spalte `column` am nächsten liegt,
+// ohne über sie hinauszugehen (nie mitten in einem Emoji)
+fn position_at_column(text: &str, start: usize, end: usize, column: usize) -> usize {
+    let mut width = 0;
+
+    for (index, grapheme) in text[start..end].grapheme_indices(true) {
+        width += grapheme.width();
+
+        if width > column {
+            return start + index;
+        }
+    }
+
+    end
+}
+
+// Empfangener Text: Steuerzeichen entfernen, nur Zeilenumbrüche bleiben. Sonst
+// könnte ein manipulierter Client z. B. Escape-Sequenzen ans Terminal schicken.
+// Zeilen über MAX_INPUT_LINES hinaus werden an die letzte erlaubte angehängt.
+// Beides passiert im selben Puffer, es bleiben keine Kopien zurück.
+fn sanitize(text: &mut String) {
+    text.retain(|c| c == '\n' || !c.is_control());
+
+    let extra: Vec<usize> = text
+        .match_indices('\n')
+        .skip(MAX_INPUT_LINES - 1)
+        .map(|(index, _)| index)
+        .collect();
+
+    for index in extra {
+        text.replace_range(index..index + 1, " ");
+    }
 }
 
 fn queue(outgoing: &mut Vec<ClientMessage>, to: &str, messages: Vec<PeerMessage>) {

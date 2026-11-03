@@ -22,6 +22,8 @@ who are online, and once you close Nexo, the conversation is gone.
 * No accounts, e-mail addresses or phone numbers: your identity is a key pair
 * No message storage, no chat history, no cloud sync
 * Delete your account at any time with `nexo unregister`: the server forgets your public key and nickname
+* Multi-line messages (up to 5 lines)
+* Reconnect with one key if the connection drops, without entering your password again
 * Emoji support
 
 ## Installation
@@ -100,6 +102,7 @@ Enter your password, pick someone from the list of online users and start chatti
 |---|---|
 | `↑` / `↓` | Select a user |
 | `Enter` | Open the chat |
+| `r` | Reconnect after the connection dropped |
 | `q` / `Esc` | Quit |
 
 **Chat**
@@ -107,15 +110,25 @@ Enter your password, pick someone from the list of online users and start chatti
 | Key | Action |
 |---|---|
 | `Enter` | Send the message |
-| `←` / `→` | Move the cursor |
+| `Alt+Enter` | New line (up to 5 lines) |
+| `←` / `→` / `↑` / `↓` | Move the cursor in the message |
 | `Ctrl+←` / `Ctrl+→` | Jump to the previous / next word |
-| `Home` / `End` | Jump to the start / end of the message |
-| `Backspace` / `Del` | Delete before / after the cursor |
-| `↑` / `↓` | Scroll the chat by one line |
-| `PgUp` / `PgDn` | Scroll the chat by one page |
-| `Ctrl+End` | Back to the newest messages |
+| `Backspace` / `Del` | Delete the character before / after the cursor |
+| `Alt+Backspace` / `Ctrl+Del` | Delete the word before / after the cursor |
+| `PgUp` / `PgDn` | Scroll the chat by one line |
+| `Home` / `End` | Jump to the oldest / newest messages |
 | `Esc` | Back to the user list |
 | `Ctrl+C` | Quit |
+
+**Windows Terminal:** `Alt+Enter` switches to full screen by default. To use it for new lines,
+open *Settings → Actions*, find *Toggle fullscreen* and remove `Alt+Enter` (`F11` still works).
+
+### Connection lost
+
+If the connection to the server drops (e.g. Wi-Fi gone, server restarted), Nexo shows why and when
+and goes back to the user list. Press `r` to reconnect. Your chats stay open, but every chat starts a
+new encrypted session with fresh keys: messages that were still waiting for the key exchange are not
+sent.
 
 ## Security
 

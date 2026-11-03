@@ -1,4 +1,4 @@
-use super::app::{App, Conversation, LineKind, MAX_INPUT_LENGTH};
+use super::app::{columns, line_start, App, Conversation, LineKind, MAX_INPUT_LENGTH};
 use crate::models::protocol::CLIENT_VERSION;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -26,11 +26,16 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let hint = match app.open_conversation() {
         Some(conversation) => {
             render_chat(frame, app, conversation, main_area);
-            "Enter send · ↑/↓ PgUp/PgDn scroll · Ctrl+End newest · Esc back · Ctrl+C quit"
+            "Enter send · Alt+Enter new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc back · Ctrl+C quit"
         }
         None => {
             render_list(frame, app, main_area);
-            "↑/↓ select · Enter open chat · q quit"
+
+            if app.connected {
+                "↑/↓ select · Enter open chat · q quit"
+            } else {
+                "r reconnect · ↑/↓ select · Enter open chat · q quit"
+            }
         }
     };
 
@@ -119,10 +124,13 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: Rect) {
+    // Das Eingabefeld wächst mit jedem Zeilenumbruch (Alt+Enter), plus Rahmen
+    let input_lines = app.input_lines();
+
     let [info_area, messages_area, input_area] = Layout::vertical([
         Constraint::Length(5),
         Constraint::Min(3),
-        Constraint::Length(3),
+        Constraint::Length(input_lines as u16 + 2),
     ])
         .areas(area);
 
@@ -171,9 +179,9 @@ fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: 
 
     if app.chat_scroll.is_some() {
         let hint = if app.unseen > 0 {
-            format!(" ↓ {} new message(s) · Ctrl+End ", app.unseen).yellow().bold()
+            format!(" ↓ {} new message(s) · End ", app.unseen).yellow().bold()
         } else {
-            " ↑ older messages · Ctrl+End back to newest ".dark_gray()
+            " ↑ older messages · End back to newest ".dark_gray()
         };
 
         block = block.title_bottom(Line::from(hint).right_aligned());
@@ -195,31 +203,23 @@ fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: 
 
     let input_length = app.input.chars().count();
 
-    // Bei langen Eingaben nur einen Ausschnitt um den Cursor anzeigen (ausgeliehen,
-    // nicht kopiert). Gerechnet wird mit der Breite auf dem Bildschirm: Emojis und viele
-    // asiatische Schriftzeichen belegen zwei Spalten. Abzüglich Rahmen und Einrückung
-    // bleibt eine Spalte für den Cursor frei.
+    // Ist eine Zeile länger als das Feld, wird nur ein Ausschnitt um den Cursor
+    // angezeigt (ausgeliehen, nicht kopiert). Gerechnet wird mit der Breite auf dem
+    // Bildschirm: Emojis und viele asiatische Schriftzeichen belegen zwei Spalten.
+    // Abzüglich Rahmen und Einrückung bleibt eine Spalte für den Cursor frei.
     let available = input_area.width.saturating_sub(4) as usize;
-    let start = input_start(app, available);
+    let scroll = input_scroll(app, available);
 
-    let mut end = start;
-    let mut visible_width = 0;
-
-    for (index, grapheme) in app.input[start..].grapheme_indices(true) {
-        let grapheme_width = grapheme.width();
-
-        if visible_width + grapheme_width > available {
-            break;
-        }
-
-        visible_width += grapheme_width;
-        end = start + index + grapheme.len();
-    }
-
-    let visible = &app.input[start..end];
+    let visible: Vec<Line> = app
+        .input
+        .split('\n')
+        .map(|line| visible_part(line, scroll, available))
+        .collect();
 
     // Rahmen + eine Spalte Einrückung: Der Text beginnt unter dem "M" von " Message "
-    let cursor_x = input_area.x + 2 + columns(&app.input[start..app.cursor]) as u16;
+    let cursor_line = app.input[..app.cursor].matches('\n').count();
+    let cursor_column = columns(&app.input[line_start(&app.input, app.cursor)..app.cursor]);
+    let cursor_x = input_area.x + 2 + (cursor_column - scroll) as u16;
 
     // Zeichenzähler rechts oben, gelb ab 900, rot am Limit
     let counter = format!(" {input_length}/{MAX_INPUT_LENGTH} ");
@@ -239,7 +239,7 @@ fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: 
 
     frame.render_widget(Paragraph::new(visible).block(input_block), input_area);
 
-    frame.set_cursor_position((cursor_x, input_area.y + 1));
+    frame.set_cursor_position((cursor_x, input_area.y + 1 + cursor_line as u16));
 }
 
 // Zeilen des Verlaufs, selbst umbrochen: Folgezeilen beginnen unter dem Anfang
@@ -268,7 +268,18 @@ fn history_lines<'a>(conversation: &'a Conversation, width: usize) -> Vec<Line<'
             0
         };
 
-        let mut parts = wrap(&line.text, width.saturating_sub(prefix_width), width - indent).into_iter();
+        // Mehrzeilige Nachrichten (Alt+Enter): Jede weitere Zeile wird wie ein
+        // Umbruch eingerückt und bekommt keine Uhrzeit. So kann eine Nachricht
+        // nie wie eine eigene, eine System- oder eine Zeile von jemand anderem aussehen.
+        let mut parts = line.text.split('\n').enumerate().flat_map(|(index, paragraph)| {
+            let first_width = if index == 0 {
+                width.saturating_sub(prefix_width)
+            } else {
+                width - indent
+            };
+
+            wrap(paragraph, first_width, width - indent)
+        });
 
         let first = parts.next().unwrap_or_default();
         lines.push(Line::from(vec![time, label, Span::styled(first, style)]));
@@ -325,34 +336,67 @@ fn wrap(text: &str, first_width: usize, rest_width: usize) -> Vec<&str> {
     lines
 }
 
-// Ab welchem Byte die Eingabe angezeigt wird, damit der Cursor im Feld bleibt.
+// Ab welcher Spalte die Eingabe angezeigt wird, damit der Cursor im Feld bleibt.
 // Der Ausschnitt verschiebt sich nur, wenn der Cursor an den Rand stößt.
-fn input_start(app: &App, available: usize) -> usize {
-    let input = app.input.as_str();
-    let mut start = app.input_scroll.get().min(app.cursor);
+fn input_scroll(app: &App, available: usize) -> usize {
+    let start = line_start(&app.input, app.cursor);
+    let line_end = app.input[app.cursor..]
+        .find('\n')
+        .map_or(app.input.len(), |index| app.cursor + index);
 
-    // Cursor rechts aus dem Feld: Ausschnitt nach rechts schieben
-    while columns(&input[start..app.cursor]) > available {
-        start += input[start..].graphemes(true).next().map_or(0, str::len);
-    }
+    let cursor = columns(&app.input[start..app.cursor]);
+    let line = columns(&app.input[start..line_end]);
+
+    let mut scroll = app.input_scroll.get();
+
+    // Cursor links oder rechts aus dem Feld: Ausschnitt nachziehen
+    scroll = scroll.min(cursor).max(cursor.saturating_sub(available));
 
     // Hinten wurde gelöscht und es ist wieder Platz: Ausschnitt nach links ziehen
-    while let Some((previous, _)) = input[..start].grapheme_indices(true).next_back() {
-        if columns(&input[previous..]) > available {
+    scroll = scroll.min(line.saturating_sub(available));
+
+    app.input_scroll.set(scroll);
+
+    scroll
+}
+
+// Der sichtbare Teil einer Zeile der Eingabe ab Spalte `scroll`. Ein breites Zeichen,
+// das nur halb ins Feld passt, wird durch Leerzeichen ersetzt.
+fn visible_part(line: &str, scroll: usize, available: usize) -> Line<'_> {
+    let mut column = 0;
+    let mut padding = 0;
+    let mut start = line.len();
+    let mut end = line.len();
+
+    for (index, grapheme) in line.grapheme_indices(true) {
+        let grapheme_width = grapheme.width();
+
+        if column < scroll {
+            column += grapheme_width;
+
+            if column > scroll {
+                padding = column - scroll;
+            }
+
+            continue;
+        }
+
+        if start == line.len() {
+            start = index;
+        }
+
+        if column + grapheme_width - scroll > available {
+            end = index;
             break;
         }
 
-        start = previous;
+        column += grapheme_width;
     }
 
-    app.input_scroll.set(start);
-
-    start
-}
-
-// Breite auf dem Bildschirm, Zeichen für Zeichen gezählt (wie beim Anzeigen)
-fn columns(text: &str) -> usize {
-    text.graphemes(true).map(|grapheme| grapheme.width()).sum()
+    Line::from(vec![
+        Span::raw(" ".repeat(padding)),
+        Span::raw(&line[start..end.max(start)]),
+    ])
 }
 
 // Kurzform des Public Keys für die Liste, z. B. "3f9a1c2e…b21e"
