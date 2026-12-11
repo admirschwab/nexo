@@ -42,6 +42,18 @@ Afterwards, `nexo` works in any terminal.
 
 Use [Windows Terminal](https://aka.ms/terminal): the old console window cannot show emojis.
 
+### macOS and Linux
+
+Open a terminal and run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/install.sh | sh
+```
+
+This downloads the right `nexo` for your system (macOS Apple Silicon / Intel, Linux x86_64) from the
+latest release, verifies its SHA-256 checksum and installs it to `~/.local/bin`. No administrator
+rights are needed. If that folder is not in your PATH yet, the script shows the line to add.
+
 ### From source (any platform)
 
 With [Rust](https://rustup.rs) 1.85 or newer installed:
@@ -52,7 +64,7 @@ cargo install --git https://github.com/admirschwab/nexo
 
 ### Updating
 
-Run the install command again. Your identity is not touched. Check the installed version with
+Run the install command for your system again. Your identity is not touched. Check the installed version with
 `nexo --version`.
 
 A server can require a minimum version. If yours is too old, Nexo tells you when you log in and
@@ -62,6 +74,12 @@ shows the command to update.
 
 ```powershell
 irm https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.ps1 | iex
+```
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.sh | sh
 ```
 
 This keeps your identity (`%LOCALAPPDATA%\nexo`). To delete your account completely, run
@@ -110,7 +128,7 @@ Enter your password, pick someone from the list of online users and start chatti
 | Key | Action |
 |---|---|
 | `Enter` | Send the message |
-| `Alt+Enter` | New line (up to 5 lines) |
+| `Ctrl+J` (or `Alt+Enter`) | New line (up to 5 lines) |
 | `←` / `→` / `↑` / `↓` | Move the cursor in the message |
 | `Ctrl+←` / `Ctrl+→` | Jump to the previous / next word |
 | `Backspace` / `Del` | Delete the character before / after the cursor |
@@ -120,8 +138,17 @@ Enter your password, pick someone from the list of online users and start chatti
 | `Esc` | Back to the user list |
 | `Ctrl+C` | Quit |
 
-**Windows Terminal:** `Alt+Enter` switches to full screen by default. To use it for new lines,
-open *Settings → Actions*, find *Toggle fullscreen* and remove `Alt+Enter` (`F11` still works).
+`Ctrl+J` works in every terminal on every system. `Alt+Enter` only works if your terminal passes it
+on:
+
+* **Windows Terminal:** `Alt+Enter` switches to full screen by default. To use it for new lines,
+  open *Settings → Actions*, find *Toggle fullscreen* and remove `Alt+Enter` (`F11` still works).
+* **macOS Terminal / iTerm2:** the Option key must act as Meta/Esc+ (Terminal: *Settings → Profiles →
+  Keyboard → Use Option as Meta key*; iTerm2: *Profiles → Keys → Left Option key: Esc+*). This is also
+  needed for `Alt+Backspace`.
+
+On a Mac keyboard without `Home`, `End`, `PgUp`, `PgDn` and `Del`, use `Fn` with the arrow keys
+and `Backspace`.
 
 ### Connection lost
 

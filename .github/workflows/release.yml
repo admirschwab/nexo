@@ -1,10 +1,11 @@
-# Baut nexo.exe und veröffentlicht sie als GitHub Release, sobald ein Versions-Tag
-# gepusht wird:
+# Baut nexo für Windows, macOS und Linux und veröffentlicht die Dateien als GitHub Release,
+# sobald ein Versions-Tag gepusht wird:
 #
 #   git tag v0.1.0
 #   git push origin v0.1.0
 #
-# Der Tag muss zur Version in Cargo.toml passen. install.ps1 lädt immer das neueste Release.
+# Der Tag muss zur Version in Cargo.toml passen. install.ps1 (Windows) und install.sh
+# (macOS/Linux) laden immer das neueste Release.
 
 name: Release
 
@@ -14,44 +15,92 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  check:
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Check that the tag matches the version in Cargo.toml
-        shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          if ("v$version" -ne "${{ github.ref_name }}") {
-            Write-Error "Tag ${{ github.ref_name }} does not match version $version in Cargo.toml"
+          version=$(grep -m1 -E '^version\s*=' Cargo.toml | sed -E 's/^version\s*=\s*"(.+)"/\1/')
+          if [ "v$version" != "${{ github.ref_name }}" ]; then
+            echo "Tag ${{ github.ref_name }} does not match version $version in Cargo.toml"
             exit 1
-          }
+          fi
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: nexo.exe
+            asset: nexo-windows-x86_64.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            binary: nexo
+            asset: nexo-macos-aarch64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            binary: nexo
+            asset: nexo-macos-x86_64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            binary: nexo
+            asset: nexo-linux-x86_64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
-      # .cargo/config.toml baut die C-Laufzeit fest ein (crt-static)
+      # Unter Windows baut .cargo/config.toml die C-Laufzeit fest ein (crt-static)
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Prepare release files
-        shell: pwsh
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/nexo.exe dist/nexo-windows-x86_64.exe
-          $hash = (Get-FileHash dist/nexo-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+          cd dist
           # Format wie sha256sum: "<hash>  <dateiname>"
-          Set-Content -Path dist/nexo-windows-x86_64.exe.sha256 -Value "$hash  nexo-windows-x86_64.exe" -NoNewline -Encoding ascii
-          Get-Content dist/nexo-windows-x86_64.exe.sha256
+          if command -v sha256sum >/dev/null; then
+            sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+          else
+            shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+          fi
+          cat "${{ matrix.asset }}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/nexo-windows-x86_64.exe
-            dist/nexo-windows-x86_64.exe.sha256
+          files: dist/*
           generate_release_notes: true

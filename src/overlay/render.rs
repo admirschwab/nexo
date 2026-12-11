@@ -26,7 +26,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let hint = match app.open_conversation() {
         Some(conversation) => {
             render_chat(frame, app, conversation, main_area);
-            "Enter send · Alt+Enter new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc back · Ctrl+C quit"
+            "Enter send · Ctrl+J new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc back · Ctrl+C quit"
         }
         None => {
             render_list(frame, app, main_area);
@@ -124,7 +124,7 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: Rect) {
-    // Das Eingabefeld wächst mit jedem Zeilenumbruch (Alt+Enter), plus Rahmen
+    // Das Eingabefeld wächst mit jedem Zeilenumbruch (Strg+J), plus Rahmen
     let input_lines = app.input_lines();
 
     let [info_area, messages_area, input_area] = Layout::vertical([
@@ -268,7 +268,7 @@ fn history_lines<'a>(conversation: &'a Conversation, width: usize) -> Vec<Line<'
             0
         };
 
-        // Mehrzeilige Nachrichten (Alt+Enter): Jede weitere Zeile wird wie ein
+        // Mehrzeilige Nachrichten (Strg+J): Jede weitere Zeile wird wie ein
         // Umbruch eingerückt und bekommt keine Uhrzeit. So kann eine Nachricht
         // nie wie eine eigene, eine System- oder eine Zeile von jemand anderem aussehen.
         let mut parts = line.text.split('\n').enumerate().flat_map(|(index, paragraph)| {

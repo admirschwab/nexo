@@ -19,7 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 // Weitere Zeichen werden bei der Eingabe ignoriert
 pub const MAX_INPUT_LENGTH: usize = 1000;
 
-// Zeilen pro Nachricht (Alt+Enter). Gilt auch für empfangene Nachrichten,
+// Zeilen pro Nachricht (Strg+J oder Alt+Enter). Gilt auch für empfangene Nachrichten,
 // damit niemand den Verlauf mit Leerzeilen fluten kann.
 pub const MAX_INPUT_LINES: usize = 5;
 
@@ -212,11 +212,12 @@ impl App {
                 self.view = View::List;
                 self.status.clear();
             }
-            KeyCode::Enter if alt => {
-                if self.input_lines() < MAX_INPUT_LINES {
-                    self.insert('\n');
-                }
-            }
+            // Zeilenumbruch: Strg+J geht in jedem Terminal auf jedem System (Strg+J ist
+            // das Steuerzeichen für einen Zeilenumbruch). Alt+Enter bleibt als Alternative.
+            // Je nach Terminal kommt Strg+J als Strg+J, als Strg+Enter oder als '\n' an.
+            KeyCode::Enter if alt || control => self.insert_newline(),
+            KeyCode::Char('j' | 'J') if control && !alt => self.insert_newline(),
+            KeyCode::Char('\n') => self.insert_newline(),
             KeyCode::Enter => self.send_input(),
             // Pfeiltasten bewegen nur den Cursor, gescrollt wird mit PgUp/PgDn, Pos1 und Ende
             KeyCode::PageUp => self.scroll_up(1),
@@ -252,6 +253,12 @@ impl App {
             // AltGr-Zeichen (z. B. @ auf deutscher Tastatur) kommen als Strg+Alt an
             KeyCode::Char(c) if key.modifiers != KeyModifiers::CONTROL => self.insert(c),
             _ => {}
+        }
+    }
+
+    fn insert_newline(&mut self) {
+        if self.input_lines() < MAX_INPUT_LINES {
+            self.insert('\n');
         }
     }
 
