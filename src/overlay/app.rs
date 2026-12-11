@@ -19,7 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 // Weitere Zeichen werden bei der Eingabe ignoriert
 pub const MAX_INPUT_LENGTH: usize = 1000;
 
-// Zeilen pro Nachricht (Strg+J oder Alt+Enter). Gilt auch für empfangene Nachrichten,
+// Zeilen pro Nachricht (Strg+J). Gilt auch für empfangene Nachrichten,
 // damit niemand den Verlauf mit Leerzeilen fluten kann.
 pub const MAX_INPUT_LINES: usize = 5;
 
@@ -71,6 +71,19 @@ impl Conversation {
     fn system(&mut self, text: String) {
         self.push(LineKind::System, text);
     }
+
+    // Wie `system`, aber nicht noch einmal, wenn dieselbe Meldung schon die letzte
+    // Zeile ist (z. B. wenn man mehrmals an einen Offline-Partner schreibt)
+    fn system_once(&mut self, text: String) {
+        let repeated = self
+            .lines
+            .last()
+            .is_some_and(|line| matches!(line.kind, LineKind::System) && line.text == text);
+
+        if !repeated {
+            self.system(text);
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -111,6 +124,12 @@ pub struct App {
     // `status` beim Wechseln der Ansicht geleert wird.
     pub disconnect_reason: String,
     pub should_quit: bool,
+    // Esc in der Liste wurde einmal gedrückt: Ein zweites Esc beendet Nexo
+    pub quit_pending: bool,
+    // Nach einem Abriss der eigenen Verbindung: Bis die neue Online-Liste da ist,
+    // schreibt niemand "went offline" oder "back online" in die Chats. Die Partner
+    // sind nicht gegangen, nur die eigene Verbindung fehlt.
+    resync: bool,
     // Nach einem Abriss mit r angefordert (die Ereignisschleife baut die Verbindung neu auf)
     pub reconnect_requested: bool,
     // Nachrichten, die an den Server gehen sollen (die Ereignisschleife verschickt sie)
@@ -141,6 +160,8 @@ impl App {
             status: String::new(),
             disconnect_reason: String::new(),
             should_quit: false,
+            quit_pending: false,
+            resync: false,
             reconnect_requested: false,
             outgoing: Vec::new(),
         }
@@ -170,6 +191,11 @@ impl App {
             return;
         }
 
+        // Nur ein zweites Esc in der Liste beendet Nexo, jede andere Taste bricht ab
+        if !(key.code == KeyCode::Esc && self.view == View::List) {
+            self.quit_pending = false;
+        }
+
         match self.view {
             View::List => self.handle_list_key(key),
             View::Chat(_) => self.handle_chat_key(key),
@@ -178,7 +204,8 @@ impl App {
 
     fn handle_list_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
+            KeyCode::Esc if self.quit_pending => self.should_quit = true,
+            KeyCode::Esc => self.quit_pending = true,
             KeyCode::Char('r') if !self.connected => self.reconnect_requested = true,
             KeyCode::Up | KeyCode::Char('k') => self.list_state.select_previous(),
             KeyCode::Down | KeyCode::Char('j') => self.list_state.select_next(),
@@ -213,13 +240,15 @@ impl App {
                 self.status.clear();
             }
             // Zeilenumbruch: Strg+J geht in jedem Terminal auf jedem System (Strg+J ist
-            // das Steuerzeichen für einen Zeilenumbruch). Alt+Enter bleibt als Alternative.
-            // Je nach Terminal kommt Strg+J als Strg+J, als Strg+Enter oder als '\n' an.
-            KeyCode::Enter if alt || control => self.insert_newline(),
+            // das Steuerzeichen für einen Zeilenumbruch). Je nach Terminal kommt es als
+            // Strg+J, als Strg+Enter oder als '\n' an. Alt+Enter tut nichts, damit
+            // eine halbe Nachricht nicht versehentlich abgeschickt wird.
+            KeyCode::Enter if alt => {}
+            KeyCode::Enter if control => self.insert_newline(),
             KeyCode::Char('j' | 'J') if control && !alt => self.insert_newline(),
             KeyCode::Char('\n') => self.insert_newline(),
             KeyCode::Enter => self.send_input(),
-            // Pfeiltasten bewegen nur den Cursor, gescrollt wird mit PgUp/PgDn, Pos1 und Ende
+            // Pfeiltasten bewegen nur den Cursor, gescrollt wird mit PgUp/PgDn, Home und End
             KeyCode::PageUp => self.scroll_up(1),
             KeyCode::PageDown => self.scroll_down(1),
             KeyCode::Home => self.scroll_to_top(),
@@ -412,7 +441,7 @@ impl App {
         let conversation = &mut self.conversations[index];
 
         if !conversation.online {
-            conversation.system(format!(
+            conversation.system_once(format!(
                 "{} is offline, message not sent",
                 conversation.nickname
             ));
@@ -441,13 +470,16 @@ impl App {
 
     pub fn handle_server_message(&mut self, message: ServerMessage) {
         match message {
-            ServerMessage::OnlineUsers { users } => self.set_online_users(users),
+            ServerMessage::OnlineUsers { users } => {
+                self.set_online_users(users);
+                self.resync = false;
+            }
             ServerMessage::Received { from, payload } => self.receive(from, payload),
             ServerMessage::NotDelivered { to } => {
                 if let Some(index) = self.find(&to) {
                     let conversation = &mut self.conversations[index];
 
-                    conversation.system(format!(
+                    conversation.system_once(format!(
                         "{} is offline, message not delivered",
                         conversation.nickname
                     ));
@@ -599,16 +631,17 @@ impl App {
         }
     }
 
-    // `reason` erklärt, wie die Verbindung geendet hat. Mit der Uhrzeit lässt sich
-    // ein Abriss z. B. einem Neustart des Servers oder der eigenen Leitung zuordnen.
-    // Alle Sitzungsschlüssel werden dabei verworfen (die Partner gelten als offline).
-    pub fn disconnected(&mut self, reason: &str) {
+    // Mit der Uhrzeit lässt sich ein Abriss z. B. einem Neustart des Servers oder
+    // der eigenen Leitung zuordnen. Alle Sitzungsschlüssel werden dabei verworfen
+    // (die Partner gelten als offline).
+    pub fn disconnected(&mut self) {
         self.connected = false;
+        self.resync = true;
         self.set_online_users(Vec::new());
         // In der Liste ist r frei für den Reconnect, im Chat würde es getippt
         self.view = View::List;
         self.disconnect_reason = format!(
-            "Connection to server lost at {}: {reason}. Press r to reconnect, q to quit.",
+            "Connection to server lost at {}. Press r to reconnect, Esc twice to quit.",
             chrono::Local::now().format("%H:%M:%S")
         );
     }
@@ -618,9 +651,9 @@ impl App {
         self.disconnect_reason = "Reconnecting ...".to_string();
     }
 
-    pub fn reconnect_failed(&mut self, error: &str) {
+    pub fn reconnect_failed(&mut self) {
         self.disconnect_reason = format!(
-            "Reconnect failed at {}: {error}. Press r to try again, q to quit.",
+            "Reconnect failed at {}. Press r to try again, Esc twice to quit.",
             chrono::Local::now().format("%H:%M:%S")
         );
     }
@@ -647,6 +680,9 @@ impl App {
             .and_then(|index| self.conversations.get(index))
             .map(|conversation| conversation.public_key.clone());
 
+        // Nach einem eigenen Verbindungsabriss keine Meldungen über die Partner
+        let quiet = self.resync;
+
         for conversation in &mut self.conversations {
             let current = users
                 .iter()
@@ -660,7 +696,7 @@ impl App {
                 if conversation.online && user.connection_id != conversation.connection_id {
                     let dropped = conversation.session.reset();
 
-                    if !conversation.lines.is_empty() {
+                    if !conversation.lines.is_empty() && !quiet {
                         conversation.system(format!("{} reconnected", conversation.nickname));
                     }
 
@@ -678,7 +714,7 @@ impl App {
                 // Schlüssel dieser Sitzung verwerfen
                 let dropped = conversation.session.reset();
 
-                if !conversation.lines.is_empty() {
+                if !conversation.lines.is_empty() && !quiet {
                     conversation.system(format!("{} went offline", conversation.nickname));
                 }
 
@@ -688,7 +724,7 @@ impl App {
             } else if !conversation.online && online {
                 conversation.online = true;
 
-                if !conversation.lines.is_empty() {
+                if !conversation.lines.is_empty() && !quiet {
                     conversation.system(format!("{} is back online", conversation.nickname));
                 }
             }

@@ -121,14 +121,14 @@ Enter your password, pick someone from the list of online users and start chatti
 | `↑` / `↓` | Select a user |
 | `Enter` | Open the chat |
 | `r` | Reconnect after the connection dropped |
-| `q` / `Esc` | Quit |
+| `Esc`, then `Esc` again | Quit |
 
 **Chat**
 
 | Key | Action |
 |---|---|
 | `Enter` | Send the message |
-| `Ctrl+J` (or `Alt+Enter`) | New line (up to 5 lines) |
+| `Ctrl+J` | New line (up to 5 lines) |
 | `←` / `→` / `↑` / `↓` | Move the cursor in the message |
 | `Ctrl+←` / `Ctrl+→` | Jump to the previous / next word |
 | `Backspace` / `Del` | Delete the character before / after the cursor |
@@ -138,21 +138,18 @@ Enter your password, pick someone from the list of online users and start chatti
 | `Esc` | Back to the user list |
 | `Ctrl+C` | Quit |
 
-`Ctrl+J` works in every terminal on every system. `Alt+Enter` only works if your terminal passes it
-on:
-
-* **Windows Terminal:** `Alt+Enter` switches to full screen by default. To use it for new lines,
-  open *Settings → Actions*, find *Toggle fullscreen* and remove `Alt+Enter` (`F11` still works).
-* **macOS Terminal / iTerm2:** the Option key must act as Meta/Esc+ (Terminal: *Settings → Profiles →
-  Keyboard → Use Option as Meta key*; iTerm2: *Profiles → Keys → Left Option key: Esc+*). This is also
-  needed for `Alt+Backspace`.
+`Ctrl+J` works in every terminal on every system. `Alt+Backspace` needs a terminal that passes the Alt
+key on. On macOS the Option key must act as Meta/Esc+ (Terminal: *Settings → Profiles → Keyboard →
+Use Option as Meta key*; iTerm2: *Profiles → Keys → Left Option key: Esc+*).
 
 On a Mac keyboard without `Home`, `End`, `PgUp`, `PgDn` and `Del`, use `Fn` with the arrow keys
 and `Backspace`.
 
+If the person you are chatting with is offline, the message box turns red and nothing is sent.
+
 ### Connection lost
 
-If the connection to the server drops (e.g. Wi-Fi gone, server restarted), Nexo shows why and when
+If the connection to the server drops (e.g. Wi-Fi gone, server restarted), Nexo shows a short message with the time
 and goes back to the user list. Press `r` to reconnect. Your chats stay open, but every chat starts a
 new encrypted session with fresh keys: messages that were still waiting for the key exchange are not
 sent.
