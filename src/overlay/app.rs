@@ -93,6 +93,13 @@ pub enum View {
     Chat(String),
 }
 
+// Fenster über der aktuellen Ansicht, geöffnet mit /help bzw. /shortcuts
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Popup {
+    Help,
+    Shortcuts,
+}
+
 // Zustand des Overlays
 pub struct App {
     pub nickname: String,
@@ -103,9 +110,19 @@ pub struct App {
     pub conversations: Vec<Conversation>,
     pub list_state: ListState,
     pub view: View,
+    // Eingabe der aktuellen Ansicht: in der Liste das Feld "cli" für Befehle,
+    // im Chat der Nachrichtenentwurf
     pub input: String,
     // Position des Cursors in `input` (Byte-Index, immer an einer Zeichengrenze)
     pub cursor: usize,
+    // Eingabe der anderen Ansicht. Beim Wechsel zwischen Liste und Chat werden
+    // `input` und `parked_input` getauscht (ohne Kopie), so bleibt der Entwurf im
+    // Chat stehen und beide Felder nutzen dieselbe Bearbeitung.
+    parked_input: String,
+    parked_cursor: usize,
+    // Offenes Fenster (/help, /shortcuts) und wie weit darin gescrollt ist
+    pub popup: Option<Popup>,
+    pub popup_scroll: usize,
     // Erste sichtbare Spalte der Eingabe, wenn eine Zeile länger als das Feld ist
     // (gilt für alle Zeilen gleich). Wird beim Zeichnen angepasst, damit der
     // Cursor sichtbar bleibt.
@@ -130,7 +147,7 @@ pub struct App {
     // schreibt niemand "went offline" oder "back online" in die Chats. Die Partner
     // sind nicht gegangen, nur die eigene Verbindung fehlt.
     resync: bool,
-    // Nach einem Abriss mit r angefordert (die Ereignisschleife baut die Verbindung neu auf)
+    // Nach einem Abriss mit /reconnect angefordert (die Ereignisschleife baut die Verbindung neu auf)
     pub reconnect_requested: bool,
     // Nachrichten, die an den Server gehen sollen (die Ereignisschleife verschickt sie)
     pub outgoing: Vec<ClientMessage>,
@@ -152,6 +169,10 @@ impl App {
             // keine alten Kopien der Eingabe im Speicher liegen.
             input: String::with_capacity(MAX_INPUT_LENGTH * 4),
             cursor: 0,
+            parked_input: String::with_capacity(MAX_INPUT_LENGTH * 4),
+            parked_cursor: 0,
+            popup: None,
+            popup_scroll: 0,
             input_scroll: Cell::new(0),
             chat_scroll: None,
             unseen: 0,
@@ -191,6 +212,12 @@ impl App {
             return;
         }
 
+        // Ein offenes Fenster nimmt alle Tasten, bis es geschlossen wird
+        if self.popup.is_some() {
+            self.handle_popup_key(key);
+            return;
+        }
+
         // Nur ein zweites Esc in der Liste beendet Nexo, jede andere Taste bricht ab
         if !(key.code == KeyCode::Esc && self.view == View::List) {
             self.quit_pending = false;
@@ -202,39 +229,68 @@ impl App {
         }
     }
 
-    fn handle_list_key(&mut self, key: KeyEvent) {
+    fn handle_popup_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Esc if self.quit_pending => self.should_quit = true,
-            KeyCode::Esc => self.quit_pending = true,
-            KeyCode::Char('r') if !self.connected => self.reconnect_requested = true,
-            KeyCode::Up | KeyCode::Char('k') => self.list_state.select_previous(),
-            KeyCode::Down | KeyCode::Char('j') => self.list_state.select_next(),
-            // → öffnet den Chat wie Enter
-            KeyCode::Enter | KeyCode::Right => {
-                let selected = self
-                    .list_state
-                    .selected()
-                    .and_then(|index| self.conversations.get_mut(index));
-
-                if let Some(conversation) = selected {
-                    conversation.unread = 0;
-                    self.view = View::Chat(conversation.public_key.clone());
-                    self.status.clear();
-                    // Ein Chat öffnet immer bei den neuesten Nachrichten
-                    self.chat_scroll = None;
-                    self.unseen = 0;
-                }
-            }
+            KeyCode::Esc | KeyCode::Enter => self.popup = None,
+            // Wie weit gescrollt werden kann, begrenzt das Zeichnen
+            KeyCode::Up => self.popup_scroll = self.popup_scroll.saturating_sub(1),
+            KeyCode::Down => self.popup_scroll += 1,
+            KeyCode::PageUp => self.popup_scroll = self.popup_scroll.saturating_sub(10),
+            KeyCode::PageDown => self.popup_scroll += 10,
+            KeyCode::Home => self.popup_scroll = 0,
             _ => {}
         }
+    }
+
+    // Liste: ↑/↓ wählen einen Nutzer, alles Getippte landet im Feld "cli"
+    fn handle_list_key(&mut self, key: KeyEvent) {
+        match key.code {
+            // Esc leert zuerst das Feld, danach beendet Esc Esc Nexo
+            KeyCode::Esc if !self.input.is_empty() => self.clear_input(),
+            KeyCode::Esc if self.quit_pending => self.should_quit = true,
+            KeyCode::Esc => self.quit_pending = true,
+            KeyCode::Up => self.list_state.select_previous(),
+            KeyCode::Down => self.list_state.select_next(),
+            // Leeres Feld: Enter öffnet den Chat, sonst wird der Befehl ausgeführt
+            KeyCode::Enter if self.input.trim().is_empty() => {
+                self.clear_input();
+                self.open_selected_chat();
+            }
+            KeyCode::Enter => {
+                let command = self.input.trim().to_string();
+                self.clear_input();
+                self.run_command(&command);
+            }
+            // → öffnet den Chat wie Enter, solange im Feld nichts steht
+            KeyCode::Right if self.input.is_empty() => self.open_selected_chat(),
+            _ => self.edit_input(key),
+        }
+    }
+
+    fn open_selected_chat(&mut self) {
+        let selected = self
+            .list_state
+            .selected()
+            .and_then(|index| self.conversations.get_mut(index));
+
+        let Some(conversation) = selected else {
+            return;
+        };
+
+        conversation.unread = 0;
+        let public_key = conversation.public_key.clone();
+
+        self.set_view(View::Chat(public_key));
+        self.status.clear();
+        // Ein Chat öffnet immer bei den neuesten Nachrichten
+        self.chat_scroll = None;
+        self.unseen = 0;
     }
 
     fn handle_chat_key(&mut self, key: KeyEvent) {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
-        // Der Puffer hat Platz für die längste Eingabe: Einfügen und Löschen
-        // verschieben nur innerhalb des Puffers, es entstehen keine Kopien
         match key.code {
             KeyCode::Esc => self.leave_chat(),
             // ← bei leerem Feld zurück zur Liste. Steht etwas im Feld (auch nur ein
@@ -247,7 +303,7 @@ impl App {
             KeyCode::Enter if alt || control => {}
             KeyCode::Char('j' | 'J') if control && !alt => self.insert_newline(),
             KeyCode::Char('\n') => self.insert_newline(),
-            KeyCode::Enter => self.send_input(),
+            KeyCode::Enter => self.submit_chat_input(),
             // Pfeiltasten bewegen nur den Cursor, gescrollt wird mit PgUp/PgDn, Home und End
             KeyCode::PageUp => self.scroll_up(1),
             KeyCode::PageDown => self.scroll_down(1),
@@ -255,6 +311,18 @@ impl App {
             KeyCode::End => self.scroll_to_bottom(),
             KeyCode::Up => self.cursor = self.line_above(),
             KeyCode::Down => self.cursor = self.line_below(),
+            _ => self.edit_input(key),
+        }
+    }
+
+    // Bearbeiten der Eingabe, gleich in der Liste und im Chat.
+    // Der Puffer hat Platz für die längste Eingabe: Einfügen und Löschen
+    // verschieben nur innerhalb des Puffers, es entstehen keine Kopien.
+    fn edit_input(&mut self, key: KeyEvent) {
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        match key.code {
             KeyCode::Left if control => self.cursor = self.previous_word(),
             KeyCode::Right if control => self.cursor = self.next_word(),
             KeyCode::Left => self.cursor = self.previous_boundary(),
@@ -279,16 +347,82 @@ impl App {
                 let end = self.next_boundary();
                 self.input.replace_range(self.cursor..end, "");
             }
-            // AltGr-Zeichen (z. B. @ auf deutscher Tastatur) kommen als Strg+Alt an
-            KeyCode::Char(c) if key.modifiers != KeyModifiers::CONTROL => self.insert(c),
+            // AltGr-Zeichen (z. B. @ auf deutscher Tastatur) kommen als Strg+Alt an.
+            // Umbrüche fügt nur Strg+J im Chat ein.
+            KeyCode::Char(c) if key.modifiers != KeyModifiers::CONTROL && !c.is_control() => {
+                self.insert(c)
+            }
             _ => {}
         }
     }
 
-    // Zurück zur Nutzerliste. Die Eingabe bleibt stehen.
+    // Wechselt die Ansicht. Zwischen Liste und Chat werden dabei die Eingaben getauscht.
+    fn set_view(&mut self, view: View) {
+        if (self.view == View::List) != (view == View::List) {
+            std::mem::swap(&mut self.input, &mut self.parked_input);
+            std::mem::swap(&mut self.cursor, &mut self.parked_cursor);
+            self.input_scroll.set(0);
+        }
+
+        self.view = view;
+    }
+
+    // Überschreibt die Eingabe mit Nullen, der Puffer bleibt erhalten
+    fn clear_input(&mut self) {
+        self.input.zeroize();
+        self.cursor = 0;
+        self.input_scroll.set(0);
+    }
+
+    // Zurück zur Nutzerliste. Der Entwurf bleibt stehen.
     fn leave_chat(&mut self) {
-        self.view = View::List;
+        self.set_view(View::List);
         self.status.clear();
+    }
+
+    // --- Befehle ---
+
+    // Führt einen Befehl aus dem Feld "cli" oder dem Chat aus
+    fn run_command(&mut self, command: &str) {
+        self.status.clear();
+
+        match command.to_lowercase().as_str() {
+            "/help" => self.open_popup(Popup::Help),
+            "/shortcuts" => self.open_popup(Popup::Shortcuts),
+            "/clear" => self.clear_chat(),
+            "/reconnect" if self.connected => self.status = "Already connected".to_string(),
+            "/reconnect" => self.reconnect_requested = true,
+            "/quit" => self.should_quit = true,
+            other if other.starts_with('/') => {
+                self.status = "Unknown command. Type /help for all commands.".to_string()
+            }
+            _ => self.status = "Commands start with /. Type /help for help.".to_string(),
+        }
+    }
+
+    fn open_popup(&mut self, popup: Popup) {
+        self.popup = Some(popup);
+        self.popup_scroll = 0;
+    }
+
+    // /clear: leert den Verlauf des offenen Chats, nur auf diesem Rechner.
+    // Die Sitzung bleibt bestehen, der Partner merkt nichts.
+    fn clear_chat(&mut self) {
+        let index = match &self.view {
+            View::Chat(public_key) => self.find(public_key),
+            View::List => None,
+        };
+
+        let Some(index) = index else {
+            self.status = "/clear only works in a chat".to_string();
+            return;
+        };
+
+        // ChatLine überschreibt ihren Text beim Freigeben mit Nullen
+        self.conversations[index].lines.clear();
+        self.chat_scroll = None;
+        self.unseen = 0;
+        self.status = "Chat history cleared (only on this computer)".to_string();
     }
 
     // Ein Umbruch nur, wenn vor dem Cursor schon Text steht (nicht nur Leerzeichen
@@ -435,9 +569,24 @@ impl App {
         self.input.len()
     }
 
-    fn send_input(&mut self) {
-        let text = Zeroizing::new(self.input.trim().to_string());
+    // Enter im Chat: Was mit / beginnt, ist ein Befehl und wird nie verschickt.
+    // Mit // beginnt eine Nachricht, die mit / anfängt (ein / wird entfernt).
+    fn submit_chat_input(&mut self) {
+        let trimmed = self.input.trim();
 
+        if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+            let command = trimmed.to_string();
+            self.clear_input();
+            self.run_command(&command);
+            return;
+        }
+
+        let text = trimmed.strip_prefix('/').filter(|_| trimmed.starts_with("//")).unwrap_or(trimmed);
+
+        self.send_message(Zeroizing::new(text.to_string()));
+    }
+
+    fn send_message(&mut self, text: Zeroizing<String>) {
         if text.is_empty() {
             return;
         }
@@ -463,6 +612,7 @@ impl App {
         // Überschreibt die Eingabe mit Nullen, der Puffer bleibt erhalten
         self.input.zeroize();
         self.cursor = 0;
+        self.input_scroll.set(0);
 
         match conversation.session.send_text(
             &self.signing_key,
@@ -650,22 +800,24 @@ impl App {
         self.connected = false;
         self.resync = true;
         self.set_online_users(Vec::new());
-        // In der Liste ist r frei für den Reconnect, im Chat würde es getippt
-        self.view = View::List;
+        self.set_view(View::List);
+        // Eine alte Meldung würde den Grund sonst verdecken
+        self.status.clear();
         self.disconnect_reason = format!(
-            "Connection to server lost at {}. Press r to reconnect, Esc twice to quit.",
+            "Connection to server lost at {}. Type /reconnect to reconnect.",
             chrono::Local::now().format("%H:%M:%S")
         );
     }
 
     pub fn reconnecting(&mut self) {
         self.reconnect_requested = false;
+        self.status.clear();
         self.disconnect_reason = "Reconnecting ...".to_string();
     }
 
     pub fn reconnect_failed(&mut self) {
         self.disconnect_reason = format!(
-            "Reconnect failed at {}. Press r to try again, Esc twice to quit.",
+            "Reconnect failed at {}. Type /reconnect to try again.",
             chrono::Local::now().format("%H:%M:%S")
         );
     }
@@ -775,10 +927,13 @@ impl App {
             (!conversation.online, conversation.nickname.to_lowercase())
         });
 
-        if let View::Chat(public_key) = &self.view {
-            if self.find(public_key).is_none() {
-                self.view = View::List;
-            }
+        let chat_gone = match &self.view {
+            View::Chat(public_key) => self.find(public_key).is_none(),
+            View::List => false,
+        };
+
+        if chat_gone {
+            self.set_view(View::List);
         }
 
         let index = selected_key

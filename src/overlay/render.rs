@@ -1,4 +1,5 @@
-use super::app::{columns, line_start, App, Conversation, LineKind, MAX_INPUT_LENGTH};
+use super::app::{columns, line_start, App, Conversation, LineKind, Popup, MAX_INPUT_LENGTH};
+use super::help::{help_lines, shortcuts_lines};
 use crate::models::protocol::CLIENT_VERSION;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -6,7 +7,7 @@ use ratatui::{
     layout::{Constraint, Layout, Margin, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, List, ListItem, Padding, Paragraph},
+    widgets::{Block, Clear, List, ListItem, Padding, Paragraph},
     Frame,
 };
 
@@ -23,35 +24,76 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
     render_header(frame, app, header_area);
 
-    let hint = match app.open_conversation() {
-        Some(conversation) => {
-            render_chat(frame, app, conversation, main_area);
-            "Enter send · Ctrl+J new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc/← back · Ctrl+C quit"
-        }
-        None => {
-            render_list(frame, app, main_area);
+    match app.open_conversation() {
+        Some(conversation) => render_chat(frame, app, conversation, main_area),
+        None => render_list(frame, app, main_area),
+    }
 
-            if app.connected {
-                "↑/↓ select · Enter/→ open chat · Esc Esc quit"
-            } else {
-                "r reconnect · ↑/↓ select · Enter/→ open chat · Esc Esc quit"
-            }
-        }
+    // Fußzeile: eine Meldung (falls es eine gibt) und der Hinweis auf /help.
+    // Alle Tastenkürzel zeigt /shortcuts.
+    let message = if app.quit_pending {
+        Line::from("Press Esc again to quit".yellow())
+    } else if !app.status.is_empty() {
+        Line::from(app.status.clone().yellow())
+    } else if !app.connected {
+        Line::from(app.disconnect_reason.clone().red())
+    } else {
+        Line::default()
     };
 
-    // Fußzeile: Status und Tastenbelegung
-    let footer = Paragraph::new(vec![
-        if app.quit_pending {
-            Line::from("Press Esc again to quit".yellow())
-        } else if app.connected {
-            Line::from(app.status.clone().yellow())
-        } else {
-            Line::from(app.disconnect_reason.clone().red())
-        },
-        Line::from(hint.dark_gray()),
-    ]);
+    let footer = Paragraph::new(vec![message, Line::from("/help for help".dark_gray())]);
 
     frame.render_widget(footer, footer_area.inner(Margin::new(1, 0)));
+
+    if let Some(popup) = app.popup {
+        render_popup(frame, app, popup);
+    }
+}
+
+// Fenster für /help und /shortcuts, mittig über der aktuellen Ansicht
+fn render_popup(frame: &mut Frame, app: &mut App, popup: Popup) {
+    let (title, lines) = match popup {
+        Popup::Help => (" Help ", help_lines()),
+        Popup::Shortcuts => (" Keyboard shortcuts ", shortcuts_lines()),
+    };
+
+    let screen = frame.area();
+    let content_width = lines.iter().map(Line::width).max().unwrap_or(0);
+
+    // Rahmen + eine Spalte Abstand auf jeder Seite
+    let width = (content_width as u16 + 4).min(screen.width.saturating_sub(2));
+    let height = (lines.len() as u16 + 2).min(screen.height.saturating_sub(2));
+
+    let area = Rect {
+        x: screen.x + (screen.width - width) / 2,
+        y: screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    };
+
+    // Passt nicht alles ins Fenster, lässt es sich scrollen
+    let max_scroll = lines.len().saturating_sub(height.saturating_sub(2) as usize);
+    app.popup_scroll = app.popup_scroll.min(max_scroll);
+
+    let hint = if max_scroll > 0 {
+        " ↑/↓ scroll · Esc close "
+    } else {
+        " Esc close "
+    };
+
+    let block = Block::bordered()
+        .title(title.bold())
+        .title_bottom(Line::from(hint.dark_gray()).right_aligned())
+        .padding(Padding::horizontal(1))
+        .border_style(Style::new().fg(Color::Cyan));
+
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .scroll((app.popup_scroll.min(u16::MAX as usize) as u16, 0)),
+        area,
+    );
 }
 
 // Kopfbereich: wer bin ich
@@ -79,6 +121,11 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
 
 // Liste: alle Online-Nutzer + ausgegraute Chats mit Nutzern, die offline sind
 fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
+    // Darunter das Feld "cli" für Befehle, gebaut wie das Feld "Message" im Chat
+    let [area, cli_area] = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).areas(area);
+
+    render_input(frame, app, cli_area, " cli ", Style::new(), false);
+
     let block = Block::bordered().title(format!(" Online ({}) ", app.online_count()));
 
     if app.conversations.is_empty() {
@@ -196,13 +243,18 @@ fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: 
         messages_area,
     );
 
-    // Eingabezeile
-    let input_title = if conversation.online {
-        " Message "
+    // Eingabezeile. Ist der Partner offline, sind Rahmen, Titel und Text rot.
+    let (input_title, input_style) = if conversation.online {
+        (" Message ", Style::new())
     } else {
-        " Offline, cannot send "
+        (" Offline, cannot send ", Style::new().fg(Color::Red))
     };
 
+    render_input(frame, app, input_area, input_title, input_style, true);
+}
+
+// Eingabefeld (Chat: "Message", Liste: "cli") mit Cursor
+fn render_input(frame: &mut Frame, app: &App, input_area: Rect, title: &str, style: Style, counter: bool) {
     let input_length = app.input.chars().count();
 
     // Ist eine Zeile länger als das Feld, wird nur ein Ausschnitt um den Cursor
@@ -218,41 +270,37 @@ fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: 
         .map(|line| visible_part(line, scroll, available))
         .collect();
 
-    // Rahmen + eine Spalte Einrückung: Der Text beginnt unter dem "M" von " Message "
+    // Rahmen + eine Spalte Einrückung: Der Text beginnt unter dem ersten Buchstaben des Titels
     let cursor_line = app.input[..app.cursor].matches('\n').count();
     let cursor_column = columns(&app.input[line_start(&app.input, app.cursor)..app.cursor]);
     let cursor_x = input_area.x + 2 + (cursor_column - scroll) as u16;
 
-    // Zeichenzähler rechts oben, gelb ab 900, rot am Limit
-    let counter = format!(" {input_length}/{MAX_INPUT_LENGTH} ");
-
-    let counter = if input_length >= MAX_INPUT_LENGTH {
-        counter.red().bold()
-    } else if input_length >= MAX_INPUT_LENGTH * 9 / 10 {
-        counter.yellow()
-    } else {
-        counter.dark_gray()
-    };
-
-    // Ist der Partner offline, sind Rahmen, Titel und Text rot
-    let input_style = if conversation.online {
-        Style::new()
-    } else {
-        Style::new().fg(Color::Red)
-    };
-
-    let input_block = Block::bordered()
+    let mut input_block = Block::bordered()
         .padding(Padding::left(1))
-        .border_style(input_style)
-        .title(Line::from(input_title).style(input_style))
-        .title_top(Line::from(counter).right_aligned());
+        .border_style(style)
+        .title(Line::from(title).style(style));
 
-    frame.render_widget(
-        Paragraph::new(visible).style(input_style).block(input_block),
-        input_area,
-    );
+    // Zeichenzähler rechts oben, gelb ab 900, rot am Limit
+    if counter {
+        let counter = format!(" {input_length}/{MAX_INPUT_LENGTH} ");
 
-    frame.set_cursor_position((cursor_x, input_area.y + 1 + cursor_line as u16));
+        let counter = if input_length >= MAX_INPUT_LENGTH {
+            counter.red().bold()
+        } else if input_length >= MAX_INPUT_LENGTH * 9 / 10 {
+            counter.yellow()
+        } else {
+            counter.dark_gray()
+        };
+
+        input_block = input_block.title_top(Line::from(counter).right_aligned());
+    }
+
+    frame.render_widget(Paragraph::new(visible).style(style).block(input_block), input_area);
+
+    // Ein offenes Fenster liegt darüber, der Cursor bleibt dann versteckt
+    if app.popup.is_none() {
+        frame.set_cursor_position((cursor_x, input_area.y + 1 + cursor_line as u16));
+    }
 }
 
 // Zeilen des Verlaufs, selbst umbrochen: Folgezeilen beginnen unter dem Anfang
@@ -425,3 +473,6 @@ fn short_key(public_key: &str) -> String {
     )
 }
 
+
+#[cfg(test)]
+mod tests;

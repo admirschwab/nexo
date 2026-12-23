@@ -1,4 +1,5 @@
 mod app;
+mod help;
 mod render;
 
 use crate::config::Config;
@@ -25,7 +26,7 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 // Startet das Vollbild-Overlay nach dem Login.
 // Läuft, bis der Nutzer es beendet; danach wird die Verbindung geschlossen
-// und alle Chats sind weg. Reißt die Verbindung ab, kann sie mit r neu
+// und alle Chats sind weg. Reißt die Verbindung ab, kann sie mit /reconnect neu
 // aufgebaut werden (mit demselben Schlüssel, ohne erneute Passworteingabe).
 pub async fn run_overlay(
     connection: Connection,

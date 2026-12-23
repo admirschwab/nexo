@@ -25,7 +25,7 @@ who are online, and once you close Nexo, the conversation is gone.
 * No message storage, no chat history, no cloud sync
 * Delete your account at any time with `nexo unregister`: the server forgets your public key and nickname
 * Multi-line messages (up to 5 lines and 1000 characters)
-* Reconnect with one key if the connection drops, without entering your password again
+* Reconnect with `/reconnect` if the connection drops, without entering your password again
 * Emoji support
 
 ## Installation
@@ -113,8 +113,9 @@ nexo login
 ```
 
 Enter your password, pick someone from the list of online users and start chatting.
+Type `/help` for all commands and `/shortcuts` for all keyboard shortcuts.
 
-## Commands
+## Terminal commands
 
 | Command | Description |
 |---|---|
@@ -126,23 +127,43 @@ Enter your password, pick someone from the list of online users and start chatti
 | `nexo unregister` | Permanently delete your identity from the server and this computer |
 | `nexo --version` | Show the installed version |
 
+## Commands in Nexo
+
+Type these in the **cli** box below the user list, or in the message box of a chat, and press
+`Enter`:
+
+| Command | Description |
+|---|---|
+| `/help` | Show all commands and how to report a bug |
+| `/shortcuts` | Show all keyboard shortcuts |
+| `/clear` | Clear the history of the open chat (only on this computer, the chat stays encrypted) |
+| `/reconnect` | Reconnect after the connection dropped |
+| `/quit` | Quit Nexo |
+
+In a chat, a message that starts with `/` is a command and is never sent. To send a message that
+starts with `/`, type `//` (one `/` is removed). Help and shortcuts open in a window: close it
+with `Esc` or `Enter`, scroll with `↑` / `↓`.
+
 ## Keyboard shortcuts
+
+`/shortcuts` shows these in Nexo too.
 
 **User list**
 
 | Key | Action |
 |---|---|
-| `↑` / `↓` (or `k` / `j`) | Select a user |
-| `Enter` or `→` | Open the chat |
-| `r` | Reconnect after the connection dropped |
-| `Esc`, then `Esc` again | Quit |
+| `↑` / `↓` | Select a user |
+| `Enter` or `→` | Open the chat (when the cli box is empty) |
+| `Enter` | Run the command in the cli box |
+| `Esc` | Clear the cli box |
+| `Esc`, then `Esc` again | Quit (when the cli box is empty) |
 | `Ctrl+C` | Quit |
 
 **Chat**
 
 | Key | Action |
 |---|---|
-| `Enter` | Send the message |
+| `Enter` | Send the message (or run a `/command`) |
 | `Ctrl+J` | New line (up to 5 lines, only after some text) |
 | `←` / `→` / `↑` / `↓` | Move the cursor in the message |
 | `←` (message box empty) | Back to the user list |
@@ -166,7 +187,7 @@ If the person you are chatting with is offline, the message box turns red and no
 ### Connection lost
 
 If the connection to the server drops (e.g. Wi-Fi gone, server restarted), Nexo shows a short message with the time
-and goes back to the user list. Press `r` to reconnect. Your chats stay open, but every chat starts a
+and goes back to the user list. Type `/reconnect` to reconnect. Your chats stay open, but every chat starts a
 new encrypted session with fresh keys: messages that were still waiting for the key exchange are not
 sent.
 
@@ -259,6 +280,12 @@ macOS (Apple Silicon and Intel) and Linux (x86_64) and publishes them with SHA-2
 fails, and publishes nothing, if a test fails or the tag does not match the version in
 `Cargo.toml`. A version tag can only be used once: after a failed release, fix the problem, raise
 the version and push a new tag.
+
+## Contact and bug reports
+
+Found a bug or have an idea? Open an issue at
+[github.com/admirschwab/nexo/issues](https://github.com/admirschwab/nexo/issues) and mention your
+version (`nexo --version`). Maintainer: [@admirschwab](https://github.com/admirschwab).
 
 ## Project status
 
