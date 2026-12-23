@@ -3,11 +3,13 @@
 **A privacy-focused, end-to-end encrypted messenger for the terminal, written in Rust.**
 
 Messages are encrypted on your computer before they leave it. The server only passes them on and
-never sees their content. It knows just what it needs to connect people:
+never sees their content. It stores just what it needs to connect people:
 
 * your **public key**
 * your **nickname**
-* whether you are **online** right now
+
+While you are connected, it also knows that you are **online** and, while it passes a message on,
+who it is from and who it is for. None of this is written to disk.
 
 There is no chat history: not on the server, and not on your computer. Messages only reach people
 who are online, and once you close Nexo, the conversation is gone.
@@ -22,7 +24,7 @@ who are online, and once you close Nexo, the conversation is gone.
 * No accounts, e-mail addresses or phone numbers: your identity is a key pair
 * No message storage, no chat history, no cloud sync
 * Delete your account at any time with `nexo unregister`: the server forgets your public key and nickname
-* Multi-line messages (up to 5 lines)
+* Multi-line messages (up to 5 lines and 1000 characters)
 * Reconnect with one key if the connection drops, without entering your password again
 * Emoji support
 
@@ -53,10 +55,17 @@ curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/install.sh | 
 This downloads the right `nexo` for your system (macOS Apple Silicon / Intel, Linux x86_64) from the
 latest release, verifies its SHA-256 checksum and installs it to `~/.local/bin`. No administrator
 rights are needed. If that folder is not in your PATH yet, the script shows the line to add.
+To install somewhere else, set `NEXO_INSTALL_DIR`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/install.sh | NEXO_INSTALL_DIR=~/bin sh
+```
+
+Use the same variable for `uninstall.sh`.
 
 ### From source (any platform)
 
-With [Rust](https://rustup.rs) 1.85 or newer installed:
+With [Rust](https://rustup.rs) 1.88 or newer installed:
 
 ```sh
 cargo install --git https://github.com/admirschwab/nexo
@@ -72,6 +81,8 @@ shows the command to update.
 
 ### Uninstalling
 
+On Windows (PowerShell):
+
 ```powershell
 irm https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.ps1 | iex
 ```
@@ -82,8 +93,11 @@ On macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.sh | sh
 ```
 
-This keeps your identity (`%LOCALAPPDATA%\nexo`). To delete your account completely, run
-`nexo unregister` **before** uninstalling.
+This removes the program but keeps your identity (see [Files](#files)), so your account on the
+server still exists. To delete your account completely, run `nexo unregister` **before**
+uninstalling.
+
+Installed from source? Remove it with `cargo uninstall nexo-cli`.
 
 ## Getting started
 
@@ -118,10 +132,11 @@ Enter your password, pick someone from the list of online users and start chatti
 
 | Key | Action |
 |---|---|
-| `↑` / `↓` | Select a user |
+| `↑` / `↓` (or `k` / `j`) | Select a user |
 | `Enter` | Open the chat |
 | `r` | Reconnect after the connection dropped |
 | `Esc`, then `Esc` again | Quit |
+| `Ctrl+C` | Quit |
 
 **Chat**
 
@@ -172,6 +187,28 @@ sent.
 Use a server with `https://`. Over plain `http://`, messages stay end-to-end encrypted, but anyone
 on the network can see who talks to whom and when. Nexo shows a warning in that case.
 
+### Limits
+
+Nexo is deliberately simple. Know what it does **not** protect against:
+
+* **One key per session, no ratchet.** A session uses one chat key for all messages in both
+  directions, until one side closes Nexo or reconnects. Messengers like Signal change the key with
+  every message (a "ratchet"), Nexo does not. If someone gets hold of the chat key while a session
+  is running (e.g. by reading the memory of your computer), they can decrypt every message of that
+  session that they recorded, earlier ones included. Messages of other sessions stay safe: every
+  session has its own key, and it is never stored. To limit this, close Nexo when you are done
+  chatting.
+* **Metadata.** The server cannot read messages, but it sees who sends a message to whom, when,
+  and roughly how big it is (messages are padded to fixed sizes). It does not store this. If you
+  don't trust the server operator, run your own server.
+* **Your computer.** Malware on your computer, or on your contact's, can read messages as they are
+  typed and shown. Encryption cannot help there.
+* **Your identity file and password.** Whoever has both can log in as you, but can't read your
+  past messages. If you think your password is known, change it with `nexo passwd`. If the file
+  might be copied too, run `nexo unregister` and register again.
+* **Unchecked safety numbers.** Compare the safety number with each contact once (see above).
+  Until you do, a dishonest server could hand out a wrong public key.
+
 ## Files
 
 Nexo keeps its data in one folder, so `nexo` works from any directory:
@@ -198,16 +235,29 @@ run your own.
 
 ## Development
 
+Run the tests with:
+
+```sh
+cargo test
+```
+
+They cover the encryption (padding, key exchange, signatures, safety numbers), the chat sessions
+(handshake, replayed, lost and reordered messages, retries) and the identity file.
+
 The version is set in `Cargo.toml`. Releases are built by GitHub Actions when a matching version
 tag is pushed:
 
 ```sh
-# after setting version = "x.y.z" in Cargo.toml and running cargo check
+# after setting version = "x.y.z" in Cargo.toml and running cargo test
 git tag vx.y.z
 git push origin vx.y.z
 ```
 
-The workflow fails if the tag does not match the version in `Cargo.toml`.
+The workflow runs all tests on Windows, macOS and Linux, then builds `nexo` for Windows (x86_64),
+macOS (Apple Silicon and Intel) and Linux (x86_64) and publishes them with SHA-256 checksums. It
+fails, and publishes nothing, if a test fails or the tag does not match the version in
+`Cargo.toml`. A version tag can only be used once: after a failed release, fix the problem, raise
+the version and push a new tag.
 
 ## Project status
 
