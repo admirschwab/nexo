@@ -26,22 +26,24 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let hint = match app.open_conversation() {
         Some(conversation) => {
             render_chat(frame, app, conversation, main_area);
-            "Enter send · Alt+Enter new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc back · Ctrl+C quit"
+            "Enter send · Ctrl+J new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc back · Ctrl+C quit"
         }
         None => {
             render_list(frame, app, main_area);
 
             if app.connected {
-                "↑/↓ select · Enter open chat · q quit"
+                "↑/↓ select · Enter open chat · Esc Esc quit"
             } else {
-                "r reconnect · ↑/↓ select · Enter open chat · q quit"
+                "r reconnect · ↑/↓ select · Enter open chat · Esc Esc quit"
             }
         }
     };
 
     // Fußzeile: Status und Tastenbelegung
     let footer = Paragraph::new(vec![
-        if app.connected {
+        if app.quit_pending {
+            Line::from("Press Esc again to quit".yellow())
+        } else if app.connected {
             Line::from(app.status.clone().yellow())
         } else {
             Line::from(app.disconnect_reason.clone().red())
@@ -124,7 +126,7 @@ fn render_list(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: Rect) {
-    // Das Eingabefeld wächst mit jedem Zeilenumbruch (Alt+Enter), plus Rahmen
+    // Das Eingabefeld wächst mit jedem Zeilenumbruch (Strg+J), plus Rahmen
     let input_lines = app.input_lines();
 
     let [info_area, messages_area, input_area] = Layout::vertical([
@@ -232,12 +234,23 @@ fn render_chat(frame: &mut Frame, app: &App, conversation: &Conversation, area: 
         counter.dark_gray()
     };
 
+    // Ist der Partner offline, sind Rahmen, Titel und Text rot
+    let input_style = if conversation.online {
+        Style::new()
+    } else {
+        Style::new().fg(Color::Red)
+    };
+
     let input_block = Block::bordered()
         .padding(Padding::left(1))
-        .title(input_title)
+        .border_style(input_style)
+        .title(Line::from(input_title).style(input_style))
         .title_top(Line::from(counter).right_aligned());
 
-    frame.render_widget(Paragraph::new(visible).block(input_block), input_area);
+    frame.render_widget(
+        Paragraph::new(visible).style(input_style).block(input_block),
+        input_area,
+    );
 
     frame.set_cursor_position((cursor_x, input_area.y + 1 + cursor_line as u16));
 }
@@ -268,7 +281,7 @@ fn history_lines<'a>(conversation: &'a Conversation, width: usize) -> Vec<Line<'
             0
         };
 
-        // Mehrzeilige Nachrichten (Alt+Enter): Jede weitere Zeile wird wie ein
+        // Mehrzeilige Nachrichten (Strg+J): Jede weitere Zeile wird wie ein
         // Umbruch eingerückt und bekommt keine Uhrzeit. So kann eine Nachricht
         // nie wie eine eigene, eine System- oder eine Zeile von jemand anderem aussehen.
         let mut parts = line.text.split('\n').enumerate().flat_map(|(index, paragraph)| {

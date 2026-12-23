@@ -71,19 +71,17 @@ pub async fn run_overlay(
                         }
                     }
                     // Sauber geschlossen, z. B. bei einem Neustart des Servers
-                    Some(Ok(Message::Close(_))) => {
-                        app.disconnected("the server closed the connection");
-                    }
-                    Some(Err(error)) => app.disconnected(&format!("network error ({error})")),
+                    Some(Ok(Message::Close(_))) => app.disconnected(),
+                    Some(Err(_)) => app.disconnected(),
                     // Ohne Close-Nachricht beendet, z. B. von einem Proxy dazwischen
-                    None => app.disconnected("the connection was closed without notice"),
+                    None => app.disconnected(),
                     // Pings beantwortet tungstenite selbst
                     Some(Ok(_)) => {}
                 }
             },
 
             _ = sleep_until(last_seen + SERVER_TIMEOUT), if app.connected => {
-                app.disconnected("no response from the server for 60 seconds");
+                app.disconnected();
             },
 
             _ = ticker.tick() => app.tick(),
@@ -109,8 +107,7 @@ pub async fn run_overlay(
                     last_seen = Instant::now();
                     app.reconnected();
                 }
-                Ok(Err(error)) => app.reconnect_failed(&error.to_string()),
-                Err(_) => app.reconnect_failed("no answer from the server"),
+                Ok(Err(_)) | Err(_) => app.reconnect_failed(),
             }
         }
 
@@ -124,8 +121,8 @@ pub async fn run_overlay(
                 continue;
             };
 
-            if let Err(error) = ws_sender.send(Message::text(text)).await {
-                app.disconnected(&format!("could not send ({error})"));
+            if ws_sender.send(Message::text(text)).await.is_err() {
+                app.disconnected();
             }
         }
 
