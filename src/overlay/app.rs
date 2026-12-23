@@ -209,7 +209,8 @@ impl App {
             KeyCode::Char('r') if !self.connected => self.reconnect_requested = true,
             KeyCode::Up | KeyCode::Char('k') => self.list_state.select_previous(),
             KeyCode::Down | KeyCode::Char('j') => self.list_state.select_next(),
-            KeyCode::Enter => {
+            // → öffnet den Chat wie Enter
+            KeyCode::Enter | KeyCode::Right => {
                 let selected = self
                     .list_state
                     .selected()
@@ -235,10 +236,10 @@ impl App {
         // Der Puffer hat Platz für die längste Eingabe: Einfügen und Löschen
         // verschieben nur innerhalb des Puffers, es entstehen keine Kopien
         match key.code {
-            KeyCode::Esc => {
-                self.view = View::List;
-                self.status.clear();
-            }
+            KeyCode::Esc => self.leave_chat(),
+            // ← bei leerem Feld zurück zur Liste. Steht etwas im Feld (auch nur ein
+            // Leerzeichen), bewegt ← wie gewohnt den Cursor.
+            KeyCode::Left if self.input.is_empty() => self.leave_chat(),
             // Zeilenumbruch nur mit Strg+J (das Steuerzeichen für einen Zeilenumbruch).
             // Manche Terminals melden Strg+J als das Zeichen '\n', das ist dieselbe Taste.
             // Alt+Enter und Strg+Enter tun nichts, damit eine halbe Nachricht nicht
@@ -282,6 +283,12 @@ impl App {
             KeyCode::Char(c) if key.modifiers != KeyModifiers::CONTROL => self.insert(c),
             _ => {}
         }
+    }
+
+    // Zurück zur Nutzerliste. Die Eingabe bleibt stehen.
+    fn leave_chat(&mut self) {
+        self.view = View::List;
+        self.status.clear();
     }
 
     // Ein Umbruch nur, wenn vor dem Cursor schon Text steht (nicht nur Leerzeichen

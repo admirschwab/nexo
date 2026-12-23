@@ -133,7 +133,7 @@ Enter your password, pick someone from the list of online users and start chatti
 | Key | Action |
 |---|---|
 | `↑` / `↓` (or `k` / `j`) | Select a user |
-| `Enter` | Open the chat |
+| `Enter` or `→` | Open the chat |
 | `r` | Reconnect after the connection dropped |
 | `Esc`, then `Esc` again | Quit |
 | `Ctrl+C` | Quit |
@@ -145,6 +145,7 @@ Enter your password, pick someone from the list of online users and start chatti
 | `Enter` | Send the message |
 | `Ctrl+J` | New line (up to 5 lines, only after some text) |
 | `←` / `→` / `↑` / `↓` | Move the cursor in the message |
+| `←` (message box empty) | Back to the user list |
 | `Ctrl+←` / `Ctrl+→` | Jump to the previous / next word |
 | `Backspace` / `Del` | Delete the character before / after the cursor |
 | `Alt+Backspace` / `Ctrl+Del` | Delete the word before / after the cursor |

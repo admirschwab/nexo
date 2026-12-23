@@ -26,15 +26,15 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let hint = match app.open_conversation() {
         Some(conversation) => {
             render_chat(frame, app, conversation, main_area);
-            "Enter send · Ctrl+J new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc back · Ctrl+C quit"
+            "Enter send · Ctrl+J new line · PgUp/PgDn scroll · Home/End oldest/newest · Esc/← back · Ctrl+C quit"
         }
         None => {
             render_list(frame, app, main_area);
 
             if app.connected {
-                "↑/↓ select · Enter open chat · Esc Esc quit"
+                "↑/↓ select · Enter/→ open chat · Esc Esc quit"
             } else {
-                "r reconnect · ↑/↓ select · Enter open chat · Esc Esc quit"
+                "r reconnect · ↑/↓ select · Enter/→ open chat · Esc Esc quit"
             }
         }
     };
