@@ -4,8 +4,9 @@
 #   git tag v0.1.0
 #   git push origin v0.1.0
 #
-# Der Tag muss zur Version in Cargo.toml passen. install.ps1 (Windows) und install.sh
-# (macOS/Linux) laden immer das neueste Release.
+# Der Tag muss zur Version in Cargo.toml passen, und alle Tests (cargo test) müssen
+# durchlaufen. install.ps1 (Windows) und install.sh (macOS/Linux) laden immer das
+# neueste Release.
 
 name: Release
 
@@ -63,6 +64,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      # Schlägt ein Test fehl, bricht der Build ab und es wird kein Release veröffentlicht
+      # (fail-fast beendet auch die anderen Systeme). Getestet wird auf dem System des
+      # Runners, auf macOS also beide Male aarch64.
+      - name: Test
+        run: cargo test --locked
 
       # Unter Windows baut .cargo/config.toml die C-Laufzeit fest ein (crt-static)
       - name: Build
