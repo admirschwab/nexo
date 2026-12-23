@@ -1,6 +1,6 @@
 # Uninstalls Nexo from Windows.
 #
-#   irm https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.ps1 | iex
+#   irm https://raw.githubusercontent.com/admirschwab/nexo-cli/main/uninstall.ps1 | iex
 #
 # Removes nexo.exe and its PATH entry. Your identity (%LOCALAPPDATA%\nexo) is kept:
 # deleting it without `nexo unregister` would leave your account on the server behind.

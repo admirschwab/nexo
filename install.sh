@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or updates Nexo on macOS and Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo-cli/main/install.sh | sh
 #
 # - Downloads nexo from the latest GitHub release and verifies its SHA-256 checksum
 # - Installs it to ~/.local/bin (no administrator rights needed)
@@ -11,7 +11,7 @@
 
 set -eu
 
-base_url='https://github.com/admirschwab/nexo/releases/latest/download'
+base_url='https://github.com/admirschwab/nexo-cli/releases/latest/download'
 install_dir="${NEXO_INSTALL_DIR:-$HOME/.local/bin}"
 
 fail() {
@@ -26,7 +26,7 @@ case "$os-$arch" in
     Darwin-arm64 | Darwin-aarch64) asset='nexo-macos-aarch64' ;;
     Darwin-x86_64) asset='nexo-macos-x86_64' ;;
     Linux-x86_64 | Linux-amd64) asset='nexo-linux-x86_64' ;;
-    *) fail "No prebuilt Nexo for $os ($arch). Build it from source: cargo install --git https://github.com/admirschwab/nexo" ;;
+    *) fail "No prebuilt Nexo for $os ($arch). Build it from source: cargo install --git https://github.com/admirschwab/nexo-cli" ;;
 esac
 
 if command -v curl >/dev/null 2>&1; then

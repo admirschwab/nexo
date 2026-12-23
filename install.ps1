@@ -1,6 +1,6 @@
 # Installs or updates Nexo on Windows.
 #
-#   irm https://raw.githubusercontent.com/admirschwab/nexo/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/admirschwab/nexo-cli/main/install.ps1 | iex
 #
 # - Downloads nexo.exe from the latest GitHub release and verifies its SHA-256 checksum
 # - Installs it to %LOCALAPPDATA%\Programs\nexo (no administrator rights needed)
@@ -13,7 +13,7 @@ function Install-Nexo {
     # Makes downloads much faster in Windows PowerShell 5.1
     $ProgressPreference = 'SilentlyContinue'
 
-    $baseUrl = 'https://github.com/admirschwab/nexo/releases/latest/download'
+    $baseUrl = 'https://github.com/admirschwab/nexo-cli/releases/latest/download'
     $asset = 'nexo-windows-x86_64.exe'
     $installDir = Join-Path $env:LOCALAPPDATA 'Programs\nexo'
     $target = Join-Path $installDir 'nexo.exe'

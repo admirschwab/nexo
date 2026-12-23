@@ -4,7 +4,7 @@ use crate::models::protocol::CLIENT_VERSION;
 use ratatui::{style::Stylize, text::Line};
 
 pub const GITHUB_URL: &str = "https://github.com/admirschwab";
-pub const ISSUES_URL: &str = "https://github.com/admirschwab/nexo/issues";
+pub const ISSUES_URL: &str = "https://github.com/admirschwab/nexo-cli/issues";
 
 // (Befehl, Beschreibung)
 pub const COMMANDS: [(&str, &str); 5] = [

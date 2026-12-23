@@ -35,7 +35,7 @@ who are online, and once you close Nexo, the conversation is gone.
 Open PowerShell and run:
 
 ```powershell
-irm https://raw.githubusercontent.com/admirschwab/nexo/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/admirschwab/nexo-cli/main/install.ps1 | iex
 ```
 
 This downloads `nexo.exe` from the latest release, verifies its SHA-256 checksum, installs it to
@@ -49,7 +49,7 @@ Use [Windows Terminal](https://aka.ms/terminal): the old console window cannot s
 Open a terminal and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo-cli/main/install.sh | sh
 ```
 
 This downloads the right `nexo` for your system (macOS Apple Silicon / Intel, Linux x86_64) from the
@@ -58,7 +58,7 @@ rights are needed. If that folder is not in your PATH yet, the script shows the 
 To install somewhere else, set `NEXO_INSTALL_DIR`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/install.sh | NEXO_INSTALL_DIR=~/bin sh
+curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo-cli/main/install.sh | NEXO_INSTALL_DIR=~/bin sh
 ```
 
 Use the same variable for `uninstall.sh`.
@@ -68,7 +68,7 @@ Use the same variable for `uninstall.sh`.
 With [Rust](https://rustup.rs) 1.88 or newer installed:
 
 ```sh
-cargo install --git https://github.com/admirschwab/nexo
+cargo install --git https://github.com/admirschwab/nexo-cli
 ```
 
 ### Updating
@@ -84,13 +84,13 @@ shows the command to update.
 On Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.ps1 | iex
+irm https://raw.githubusercontent.com/admirschwab/nexo-cli/main/uninstall.ps1 | iex
 ```
 
 On macOS and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.sh | sh
+curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo-cli/main/uninstall.sh | sh
 ```
 
 This removes the program but keeps your identity (see [Files](#files)), so your account on the
@@ -249,7 +249,7 @@ all encrypted with your password.
 
 Nexo consists of two Rust projects:
 
-* [`nexo`](https://github.com/admirschwab/nexo) (this repository): the client, binary `nexo`
+* [`nexo-cli`](https://github.com/admirschwab/nexo-cli) (this repository): the client, binary `nexo`
 * [`nexo-server`](https://github.com/admirschwab/nexo-server): a minimal directory and relay server
 
 The server acts as a **directory and relay**, not as a message archive. See its README for how to
@@ -284,7 +284,7 @@ the version and push a new tag.
 ## Contact and bug reports
 
 Found a bug or have an idea? Open an issue at
-[github.com/admirschwab/nexo/issues](https://github.com/admirschwab/nexo/issues) and mention your
+[github.com/admirschwab/nexo-cli/issues](https://github.com/admirschwab/nexo-cli/issues) and mention your
 version (`nexo --version`). Maintainer: [@admirschwab](https://github.com/admirschwab).
 
 ## Project status

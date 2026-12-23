@@ -2,6 +2,7 @@
 name = "nexo-cli"
 version = "0.2.9"
 edition = "2024"
+repository = "https://github.com/admirschwab/nexo-cli"
 
 # Das Programm heißt `nexo` (nicht nexo-cli)
 [[bin]]

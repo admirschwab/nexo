@@ -1,7 +1,7 @@
 #!/bin/sh
 # Uninstalls Nexo from macOS and Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo/main/uninstall.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/admirschwab/nexo-cli/main/uninstall.sh | sh
 #
 # Removes the nexo program. Your identity is kept: deleting it without `nexo unregister`
 # would leave your account on the server behind.
