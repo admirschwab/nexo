@@ -143,7 +143,7 @@ Enter your password, pick someone from the list of online users and start chatti
 | Key | Action |
 |---|---|
 | `Enter` | Send the message |
-| `Ctrl+J` | New line (up to 5 lines) |
+| `Ctrl+J` | New line (up to 5 lines, only after some text) |
 | `←` / `→` / `↑` / `↓` | Move the cursor in the message |
 | `Ctrl+←` / `Ctrl+→` | Jump to the previous / next word |
 | `Backspace` / `Del` | Delete the character before / after the cursor |

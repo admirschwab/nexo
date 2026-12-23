@@ -239,12 +239,11 @@ impl App {
                 self.view = View::List;
                 self.status.clear();
             }
-            // Zeilenumbruch: Strg+J geht in jedem Terminal auf jedem System (Strg+J ist
-            // das Steuerzeichen für einen Zeilenumbruch). Je nach Terminal kommt es als
-            // Strg+J, als Strg+Enter oder als '\n' an. Alt+Enter tut nichts, damit
-            // eine halbe Nachricht nicht versehentlich abgeschickt wird.
-            KeyCode::Enter if alt => {}
-            KeyCode::Enter if control => self.insert_newline(),
+            // Zeilenumbruch nur mit Strg+J (das Steuerzeichen für einen Zeilenumbruch).
+            // Manche Terminals melden Strg+J als das Zeichen '\n', das ist dieselbe Taste.
+            // Alt+Enter und Strg+Enter tun nichts, damit eine halbe Nachricht nicht
+            // versehentlich abgeschickt wird.
+            KeyCode::Enter if alt || control => {}
             KeyCode::Char('j' | 'J') if control && !alt => self.insert_newline(),
             KeyCode::Char('\n') => self.insert_newline(),
             KeyCode::Enter => self.send_input(),
@@ -285,7 +284,13 @@ impl App {
         }
     }
 
+    // Ein Umbruch nur, wenn vor dem Cursor schon Text steht (nicht nur Leerzeichen
+    // oder Umbrüche). Leere Zeilen am Anfang einer Nachricht gibt es so nicht.
     fn insert_newline(&mut self) {
+        if self.input[..self.cursor].trim().is_empty() {
+            return;
+        }
+
         if self.input_lines() < MAX_INPUT_LINES {
             self.insert('\n');
         }
@@ -848,3 +853,6 @@ fn parse_verifying_key(public_key: &str) -> Option<VerifyingKey> {
 
     VerifyingKey::from_bytes(&bytes).ok()
 }
+
+#[cfg(test)]
+mod tests;
