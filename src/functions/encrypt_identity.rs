@@ -1,6 +1,6 @@
 use crate::functions::derive_file_key::derive_file_key;
 use crate::models::{
-    encrypted_identity::{EncryptedIdentity, IdentityFormat, KdfParams, MAGIC_V3},
+    encrypted_identity::{EncryptedIdentity, KdfParams},
     identity::Identity,
 };
 use chacha20poly1305::{
@@ -10,7 +10,6 @@ use chacha20poly1305::{
 use zeroize::Zeroizing;
 
 // Verschlüsselt privaten Schlüssel, Nickname und Server-Adresse mit dem Passwort
-// (immer im aktuellen Format)
 pub fn encrypt_identity(
     identity: &Identity,
     password: &str,
@@ -52,12 +51,11 @@ pub fn encrypt_identity(
         &XNonce::try_from(nonce.as_slice())?,
         Payload {
             msg: &plaintext,
-            aad: &EncryptedIdentity::header(MAGIC_V3, &kdf, &salt, &nonce),
+            aad: &EncryptedIdentity::header(&kdf, &salt, &nonce),
         },
     )?;
 
     Ok(EncryptedIdentity {
-        format: IdentityFormat::V3,
         kdf,
         salt,
         nonce,

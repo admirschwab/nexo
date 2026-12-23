@@ -66,10 +66,6 @@ async fn main() {
 async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let paths = Paths::init()?;
 
-    paths
-        .migrate_from_current_dir()
-        .map_err(|error| format!("Could not move old files to {}: {error}", paths.dir.display()))?;
-
     match cli.command {
         Commands::Register => register(&paths).await,
         Commands::Login => login(&paths).await,
@@ -111,7 +107,7 @@ async fn register(paths: &Paths) -> Result<(), Box<dyn Error>> {
         })
         .interact_text()?;
 
-    let server = prompt_server(paths)?;
+    let server = prompt_server()?;
     let config = Config { server };
 
     warn_if_insecure(&config);
@@ -140,8 +136,6 @@ async fn register(paths: &Paths) -> Result<(), Box<dyn Error>> {
             paths::IDENTITY_FILE,
         )
     })?;
-
-    delete_old_config(paths);
 
     // Bewusst ohne Nickname, Public Key oder Server: Alles, was hier ausgegeben
     // wird, bleibt im Verlauf des Terminals stehen
@@ -197,8 +191,6 @@ async fn unregister(paths: &Paths) -> Result<(), Box<dyn Error>> {
         )
     })?;
 
-    delete_old_config(paths);
-
     println!();
     println!("Your identity has been deleted.");
     println!("The server no longer knows your public key or nickname.");
@@ -246,7 +238,6 @@ fn server(paths: &Paths, url: Option<String>) -> Result<(), Box<dyn Error>> {
 }
 
 // Lädt identity.nexo und entschlüsselt sie mit dem Passwort.
-// Eine Datei aus einer früheren Version wird dabei ins aktuelle Format umgewandelt.
 // Gibt auch das Passwort zurück (für Befehle, die die Datei neu schreiben).
 fn unlock_identity(
     paths: &Paths,
@@ -262,34 +253,13 @@ fn unlock_identity(
 
     let password = Zeroizing::new(Password::new().with_prompt(prompt).interact()?);
 
-    let mut identity = decrypt_identity(&encrypted, &password)
+    let identity = decrypt_identity(&encrypted, &password)
         .map_err(|_| "Wrong password or corrupted identity file")?;
-
-    if !encrypted.format.is_current() {
-        // Frühere Versionen hatten die Server-Adresse im Klartext in config.toml
-        if identity.server.is_empty() {
-            identity.server = match paths.old_server_address() {
-                Some(server) => server,
-                None => prompt_server(paths)?,
-            };
-        }
-
-        match rewrite_identity_file(paths, &identity, &password) {
-            Ok(()) => {
-                delete_old_config(paths);
-                println!("Your identity file was upgraded to the new, more private format.");
-            }
-            Err(error) => eprintln!(
-                "Warning: could not upgrade {}: {error}",
-                paths.identity.display()
-            ),
-        }
-    }
 
     Ok((identity, password))
 }
 
-// Schreibt die Identität neu (aktuelles Format, frischer Salt und Nonce) und
+// Schreibt die Identität neu (frischer Salt und Nonce) und
 // ersetzt die alte Datei erst, wenn die neue vollständig und lesbar ist
 fn rewrite_identity_file(
     paths: &Paths,
@@ -322,14 +292,10 @@ fn rewrite_identity_file(
     Ok(())
 }
 
-fn prompt_server(paths: &Paths) -> Result<String, Box<dyn Error>> {
-    let default = paths
-        .old_server_address()
-        .unwrap_or_else(|| DEFAULT_SERVER.to_string());
-
+fn prompt_server() -> Result<String, Box<dyn Error>> {
     let server: String = Input::new()
         .with_prompt("Server address")
-        .default(default)
+        .default(DEFAULT_SERVER.to_string())
         .validate_with(|server: &String| validate_server(&normalize_server(server)))
         .interact_text()?;
 
@@ -357,12 +323,4 @@ fn prompt_new_password(prompt: &str) -> Result<Zeroizing<String>, Box<dyn Error>
             })
             .interact()?,
     ))
-}
-
-// Die Server-Adresse steht jetzt verschlüsselt in identity.nexo.
-// Eine config.toml früherer Versionen im Nexo-Ordner wird nicht mehr gebraucht.
-fn delete_old_config(paths: &Paths) {
-    if paths.old_config.is_file() && fs::remove_file(&paths.old_config).is_ok() {
-        println!("Deleted {} (the server address is now stored encrypted).", paths.old_config.display());
-    }
 }
