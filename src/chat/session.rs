@@ -348,3 +348,6 @@ fn encrypt(
         ciphertext: hex::encode(ciphertext),
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -247,3 +247,6 @@ pub fn safety_number(a: &VerifyingKey, b: &VerifyingKey) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+#[cfg(test)]
+mod tests;

@@ -8,3 +8,6 @@ pub mod register_identity;
 pub mod save_identity;
 pub mod unregister_identity;
 pub mod validate_nickname;
+
+#[cfg(test)]
+mod identity_tests;
